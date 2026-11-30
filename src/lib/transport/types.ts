@@ -38,8 +38,23 @@ export type TemplateVariables = Record<string, string>;
  */
 export interface SendOptions {
   from?: string | null;
-  /** WhatsApp message ID to attach as a native quoted-reply context. */
-  contextMessageId?: string | null;
+  /** The message this one replies to, shown as a quote in WhatsApp. */
+  quoted?: OutboundQuote | null;
+}
+
+/**
+ * A message to quote, already checked to be on the sending number. Meta needs
+ * only the id. A linked device draws the quote from the content, so it needs
+ * the rest too.
+ */
+export interface OutboundQuote {
+  waMessageId: string;
+  /** Written by Kiara, not by the person being answered. */
+  fromMe: boolean;
+  messageType: string;
+  body: string;
+  /** A quoted document's file name. */
+  filename: string | null;
 }
 
 export interface MessageTransport {
@@ -68,6 +83,20 @@ export interface InboundMediaBlob {
   base64: string;
   contentType: string;
   filename?: string | null;
+}
+
+/**
+ * The message a reply answers. `waMessageId` finds the original; the rest is
+ * WhatsApp's own copy of it, used only when Kiara never stored the original.
+ */
+export interface OpenWaQuoted {
+  waMessageId: string;
+  /** Written by this number; null when the engine could not tell. */
+  fromMe: boolean | null;
+  messageType: string | null;
+  body: string;
+  /** Small base64 JPEG preview of a quoted image or video. */
+  thumbnail: string | null;
 }
 
 /** A live inbound (or fromMe) message pushed by the OpenWA service. */
@@ -108,6 +137,8 @@ export interface OpenWaMessageEvent {
   media?: InboundMediaBlob[];
   /** On a `reaction`: the WhatsApp id of the message being reacted to. */
   reactionTo?: string | null;
+  /** On a swipe-reply: the message it answers. Engines before 2026-12 omit it. */
+  quoted?: OpenWaQuoted | null;
   /** On a `location`: where, so the row keeps the coordinates, not just a link. */
   location?: {
     latitude: number;

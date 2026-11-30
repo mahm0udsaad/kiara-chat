@@ -17,7 +17,9 @@ import {
   transportErrorCode,
   transportFor,
 } from "@/lib/transport";
-import type { MessageTransport, SendResult } from "@/lib/transport/types";
+import type { MessageTransport, OutboundQuote, SendResult } from "@/lib/transport/types";
+import { nativeQuoteFor, type ReplyTarget } from "@/lib/reply-context";
+import type { ReplyTo } from "@/lib/reply-quote";
 import { getServiceWindow, isWindowClosedError } from "@/lib/transport/window";
 import { inboxTransportFor, staffKindForConversation } from "@/lib/staff-threads";
 import { resolveReplySender, transportForSender } from "@/lib/whatsapp-senders";
@@ -479,7 +481,7 @@ function deliverTextReply(params: {
   toE164: string;
   customerName: string | null;
   body: string;
-  contextMessageId?: string | null;
+  quoted: OutboundQuote | null;
   route: ReplyRoute;
 }): void {
   after(async () => {
@@ -487,7 +489,7 @@ function deliverTextReply(params: {
     // Chosen and checked before the row was written; never swapped here.
     const { transport } = params.route;
     const configured = true;
-    const sendOptions = { from: params.route.from, contextMessageId: params.contextMessageId };
+    const sendOptions = { from: params.route.from, quoted: params.quoted };
 
     let status = "queued";
     let providerId: string | null = null;
@@ -646,7 +648,8 @@ export async function sendReply(
   sender: ReplySender,
   body: string,
   clientRequestId: string = randomUUID(),
-  replyTo?: { id: string; role: string; text: string; message_type: string; external_message_sid: string | null },
+  /** The message being answered, from `loadReplyTarget`. */
+  replyTarget?: ReplyTarget | null,
 ): Promise<{ messageId: string | null; sent: boolean }> {
   const admin = getAdminSupabaseClient();
   const { data: conv } = await admin
@@ -662,6 +665,15 @@ export async function sendReply(
     reply_sender: (conv.reply_sender as string | null) ?? null,
   }, sender);
 
+  let replyTo: ReplyTo | null = replyTarget?.replyTo ?? null;
+  // The orders number carries only the field team, who are not "العميلة".
+  if (replyTo?.role === "customer" && !replyTo.sender_name && route.senderId === "openwa") {
+    replyTo = {
+      ...replyTo,
+      sender_name: ((conv.customer_name as string | null) ?? "").trim() || "الفريق",
+    };
+  }
+
   const { data: msg, error } = await admin
     .from("messages")
     .insert({
@@ -676,8 +688,8 @@ export async function sendReply(
         // Also on the column; the apps read it from here.
         sender_account: route.senderId,
         ...(replyTo ? {
-          reply_to: { role: replyTo.role, text: replyTo.text, message_type: replyTo.message_type },
-          replied_to_message_id: replyTo.id,
+          reply_to: replyTo,
+          replied_to_message_id: replyTo.message_id,
         } : {}),
       },
       // Stable attribution for per-employee reporting; the email in metadata
@@ -710,7 +722,10 @@ export async function sendReply(
     toE164: conv.customer_phone as string,
     customerName: (conv.customer_name as string | null) ?? null,
     body,
-    contextMessageId: replyTo?.external_message_sid,
+    quoted: nativeQuoteFor(replyTarget, {
+      senderId: route.senderId,
+      provider: route.transport.provider,
+    }),
     route,
   });
 

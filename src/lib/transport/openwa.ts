@@ -127,9 +127,16 @@ async function parse(res: Response): Promise<SendResult> {
 export function createOpenWaTransport(engine: EngineConfig): MessageTransport {
   return {
   provider: "openwa",
-  async sendText(toE164, body) {
+  async sendText(toE164, body, options) {
+    // An engine that predates quotes ignores `quoted` and sends the text alone.
+    const quoted = options?.quoted;
     return parse(
-      await post("/messages", { to: toE164, body }, ENGINE_SEND_TIMEOUT_MS, engine),
+      await post(
+        "/messages",
+        { to: toE164, body, ...(quoted ? { quoted } : {}) },
+        ENGINE_SEND_TIMEOUT_MS,
+        engine,
+      ),
     );
   },
   async sendMedia(toE164, media) {

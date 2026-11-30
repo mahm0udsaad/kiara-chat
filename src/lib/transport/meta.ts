@@ -40,17 +40,34 @@ function mediaType(contentType: string): "image" | "video" | "audio" | "document
   return "document";
 }
 
+/**
+ * Did Meta refuse the request itself as invalid? Then nothing was sent, so
+ * trying again cannot reach the customer twice. A timeout or server error
+ * proves no such thing and is never retried.
+ */
+function refusedAsInvalid(error: unknown): boolean {
+  return /^(100|131009)(_|$)/.test(metaErrorCode(error) ?? "");
+}
+
 export const metaTransport: MessageTransport = {
   provider: "meta",
 
   async sendText(toE164, body, options) {
-    return sendMessage({
+    const message = {
       recipient_type: "individual",
       to: recipient(toE164),
       type: "text",
       text: { preview_url: false, body },
-      ...(options?.contextMessageId ? { context: { message_id: options.contextMessageId } } : {}),
-    });
+    };
+    const quotedId = options?.quoted?.waMessageId;
+    if (!quotedId) return sendMessage(message);
+    try {
+      return await sendMessage({ ...message, context: { message_id: quotedId } });
+    } catch (error) {
+      if (!refusedAsInvalid(error)) throw error;
+      console.warn("[meta] quoted reply refused; sending it without the quote", error);
+      return sendMessage(message);
+    }
   },
 
   async sendMedia(toE164, media: OutboundMedia) {

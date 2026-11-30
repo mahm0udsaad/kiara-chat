@@ -47,7 +47,14 @@ const metaCalling = load("src/lib/transport/meta-calling.ts", {
   },
 });
 
-function webhook({ customerProvider = "meta" } = {}) {
+function webhook({ customerProvider = "meta", original = null } = {}) {
+  // Only quoted replies and reactions read through it.
+  const query = {
+    select: () => query,
+    eq: () => query,
+    maybeSingle: async () => ({ data: original, error: null }),
+  };
+  const admin = { getAdminSupabaseClient: () => ({ from: () => query }) };
   const seen = {
     messages: [],
     activity: [],
@@ -74,17 +81,10 @@ function webhook({ customerProvider = "meta" } = {}) {
       },
       "@/lib/inbox-notifications": { notifyInboundInboxMessage: async () => {} },
       "@/lib/tenant": { KIARA_RESTAURANT_ID: "tenant" },
-      // Only quoted replies read through it; no test message quotes one.
-      "@/lib/supabase/admin": {
-        getAdminSupabaseClient: () => {
-          const query = {
-            select: () => query,
-            eq: () => query,
-            maybeSingle: async () => ({ data: null, error: null }),
-          };
-          return { from: () => query };
-        },
-      },
+      "@/lib/supabase/admin": admin,
+      "@/lib/reply-context": load("src/lib/reply-context.ts", {
+        "@/lib/supabase/admin": admin,
+      }),
       "@/lib/transport/meta-api": {
         metaCloudConfig: () => ({
           appSecret: APP_SECRET,
@@ -325,4 +325,24 @@ test("a customer message is offered the welcome; a reaction or permission tap is
   );
   await Promise.all(reaction.seen.jobs.map((job) => job()));
   assert.equal(reaction.seen.welcomes.length, 0);
+});
+
+test("a Meta reply still stores the message it answers", async () => {
+  const reply = structuredClone(textMessage);
+  reply.entry[0].changes[0].value.messages[0].context = { id: "wamid.ORIGINAL" };
+  const media = [{ storage_path: "tenant/c/a.jpg", content_type: "image/jpeg" }];
+  const found = webhook({
+    original: { id: "row", role: "agent", content: " العرض ", message_type: "image", metadata: { media } },
+  });
+  await found.send(reply);
+  assert.deepEqual(found.seen.messages[0].metadata.reply_to, {
+    external_id: "wamid.ORIGINAL", message_id: "row", role: "agent",
+    message_type: "image", text: "العرض", media,
+  });
+
+  const missing = webhook();
+  await missing.send(reply);
+  assert.deepEqual(missing.seen.messages[0].metadata.reply_to, {
+    external_id: "wamid.ORIGINAL", message_id: null, role: null, message_type: null, text: null,
+  });
 });

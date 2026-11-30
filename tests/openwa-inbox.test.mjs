@@ -80,8 +80,33 @@ function webhook({
   staffPhones = [],
   pendingAppSends = [],
   isNew = false,
+  // Stored originals a reply can quote, as rows of `messages`.
+  originals = [],
+  customerName = null,
+  upload = async () => ({ path: "stored" }),
 } = {}) {
-  const calls = { messages: [], activity: [], handled: [], jobs: [], transport: [], acks: [], claimed: [], lids: [] };
+  const calls = { messages: [], activity: [], handled: [], jobs: [], transport: [], acks: [], claimed: [], lids: [], lookups: [], uploads: [] };
+  // Answers the quote lookup from `originals`, applying the filters it was given.
+  const quoteAdmin = {
+    from: (table) => {
+      const filters = {};
+      let or = null;
+      const query = {
+        select: () => query,
+        eq: (column, value) => { filters[column] = value; return query; },
+        or: (value) => { or = value; return query; },
+        maybeSingle: async () => {
+          calls.lookups.push({ table, ...filters, or });
+          const accounts = or?.match(/sender_account\.eq\.(\w+)/)?.[1];
+          const row = originals.find((candidate) =>
+            Object.entries(filters).every(([column, value]) => candidate[column] === value)
+            && (!accounts || candidate.sender_account == null || candidate.sender_account === accounts));
+          return { data: row ?? null, error: null };
+        },
+      };
+      return query;
+    },
+  };
   const db = {
     hasMessageWithSid: async () => duplicate,
     findOrCreateConversation: async () => ({ id: "customer", is_new: isNew }),
@@ -105,9 +130,12 @@ function webhook({
     "@/lib/inbox-notifications": { notifyInboundInboxMessage: async () => {} },
     "@/lib/server-conversations": db,
     "@/lib/storage-media": {
-      uploadBase64Media: async () => ({ path: "stored" }),
+      uploadBase64Media: async (input) => { calls.uploads.push(input); return upload(input); },
       messageTypeFromContentType: () => "image",
     },
+    "@/lib/reply-context": load("src/lib/reply-context.ts", {
+      "@/lib/supabase/admin": { getAdminSupabaseClient: () => quoteAdmin },
+    }),
     // The second customer-facing engine is recognised only by its own token.
     "@/lib/whatsapp-senders": {
       senderForIngestToken: (header) => (header === "Bearer cs-test-token" ? "openwa_cs" : null),
@@ -118,8 +146,10 @@ function webhook({
     },
     "@/lib/supabase/admin": {
       getAdminSupabaseClient: () => ({
-        from: () => ({
-          select: () => chain(() => ({ data: pendingAppSends })),
+        from: (table) => ({
+          select: () => chain(() => ({
+            data: table === "conversations" ? { customer_name: customerName } : pendingAppSends,
+          })),
           update: (patch) => {
             calls.claimed.push(patch);
             return chain(() => ({ data: pendingAppSends.slice(0, 1) }));
@@ -436,4 +466,159 @@ test("an edited message corrects the original instead of arriving as a blank bub
   for (const bad of [{ ...edit, body: " " }, { ...edit, waMessageId: "" }, { ...edit, fromMe: "no" }]) {
     assert.equal((await send(bad, "cs-test-token")).status, 400);
   }
+});
+
+/* ---- Swipe-replies: the bubble says which message it answers ---- */
+
+const { replyQuoteAuthor, replyQuoteText, replyQuoteImagePath } = load("src/lib/reply-quote.ts");
+const slot = { storage_path: "tenant/customer/offer.jpg", content_type: "image/jpeg", size_bytes: 1 };
+const staffImage = {
+  id: "row-image", conversation_id: "customer", external_message_sid: "wa-image", sender_account: "openwa_cs",
+  role: "agent", content: "", message_type: "image", metadata: { source: "app", media: [slot] },
+};
+const quote = (waMessageId, extra = {}) =>
+  ({ waMessageId, fromMe: true, messageType: "image", body: "", thumbnail: null, ...extra });
+
+test("a reply to a staff image shows that image", async () => {
+  const { send, calls } = webhook({ provider: "meta", originals: [staffImage] });
+  const response = await send(
+    { ...inbound, body: "هذي", quoted: quote("wa-image", { body: "altered copy", thumbnail: "YQ==" }) },
+    "cs-test-token",
+  );
+  assert.equal(response.status, 200);
+  assert.equal(calls.messages[0].content, "هذي");
+  const replyTo = calls.messages[0].metadata.reply_to;
+  assert.equal(replyTo.message_id, "row-image");
+  assert.equal(replyTo.external_id, "wa-image");
+  // Kiara's stored message wins over the copy that came from the customer's phone.
+  assert.equal(replyTo.text, null);
+  assert.equal(calls.uploads.length, 0);
+  assert.equal(replyQuoteAuthor(replyTo), "كيارا");
+  assert.equal(replyQuoteText(replyTo), "📷 صورة");
+  assert.equal(replyQuoteImagePath(replyTo), slot.storage_path);
+  // Found by id, in this conversation, on this number, with one lookup.
+  assert.equal(calls.lookups.length, 1);
+  assert.equal(calls.lookups[0].conversation_id, "customer");
+  assert.equal(calls.lookups[0].external_message_sid, "wa-image");
+  assert.match(calls.lookups[0].or, /sender_account\.eq\.openwa_cs/);
+});
+
+test("a reply to text quotes it, whoever wrote it, and an image reply keeps its quote", async () => {
+  const text = (id, role, content) => ({
+    id: `row-${id}`, conversation_id: "customer", external_message_sid: id, sender_account: "openwa_cs",
+    role, content, message_type: "text", metadata: {},
+  });
+  const { send, calls } = webhook({
+    provider: "meta",
+    originals: [text("wa-ours", "agent", "الباقة بـ 300"), text("wa-hers", "customer", "كم السعر؟")],
+  });
+  await send({ ...inbound, quoted: quote("wa-ours", { messageType: "text" }) }, "cs-test-token");
+  await send({
+    ...inbound, quoted: quote("wa-hers", { fromMe: false, messageType: "text" }),
+    messageType: "image", body: "", media: [{ base64: "YQ==", contentType: "image/jpeg" }],
+  }, "cs-test-token");
+  const [ours, hers] = calls.messages.map((message) => message.metadata.reply_to);
+  assert.deepEqual([replyQuoteAuthor(ours), replyQuoteText(ours)], ["كيارا", "الباقة بـ 300"]);
+  assert.deepEqual([replyQuoteAuthor(hers), replyQuoteText(hers)], ["العميلة", "كم السعر؟"]);
+  assert.equal(calls.messages[1].messageType, "image");
+  assert.equal(calls.messages[1].metadata.media.length, 1);
+});
+
+test("a reply whose original is missing uses WhatsApp's copy, or says it is unavailable", async () => {
+  const copy = webhook({ provider: "meta", upload: async () => slot });
+  await copy.send({
+    ...inbound, quoted: quote("wa-old", { body: "عرض الحمام المغربي", thumbnail: "YQ==" }),
+  }, "cs-test-token");
+  const fromCopy = copy.calls.messages[0].metadata.reply_to;
+  assert.equal(fromCopy.message_id, null);
+  assert.equal(replyQuoteAuthor(fromCopy), "كيارا");
+  assert.equal(replyQuoteText(fromCopy), "📷 عرض الحمام المغربي");
+  assert.equal(replyQuoteImagePath(fromCopy), slot.storage_path);
+  assert.equal(copy.calls.uploads[0].conversationId, "customer");
+
+  const nothing = webhook({ provider: "meta" });
+  await nothing.send({
+    ...inbound, body: "هذي", quoted: { waMessageId: "wa-old", fromMe: null, messageType: null, body: "", thumbnail: null },
+  }, "cs-test-token");
+  assert.equal(nothing.calls.messages[0].content, "هذي");
+  const missing = nothing.calls.messages[0].metadata.reply_to;
+  assert.deepEqual(
+    [replyQuoteAuthor(missing), replyQuoteText(missing), replyQuoteImagePath(missing)],
+    ["رسالة سابقة", "الرسالة الأصلية غير متاحة", null],
+  );
+});
+
+test("an original in another conversation or on another number is never quoted", async () => {
+  for (const elsewhere of [{ conversation_id: "someone-else" }, { sender_account: "openwa" }]) {
+    const { send, calls } = webhook({
+      provider: "meta",
+      originals: [{ ...staffImage, content: "private", ...elsewhere }],
+    });
+    await send({ ...inbound, quoted: quote("wa-image") }, "cs-test-token");
+    const replyTo = calls.messages[0].metadata.reply_to;
+    assert.equal(replyTo.message_id, null);
+    assert.equal(replyTo.text, null);
+    assert.equal("media" in replyTo, false);
+  }
+});
+
+test("a bad quote or a failed preview never costs the reply", async () => {
+  for (const quoted of ["wa-image", [], {}, { waMessageId: 5 }, { waMessageId: " " }]) {
+    const { send, calls } = webhook({ provider: "meta" });
+    assert.equal((await send({ ...inbound, quoted }, "cs-test-token")).status, 200);
+    assert.equal(calls.messages.length, 1);
+    assert.equal("reply_to" in calls.messages[0].metadata, false);
+  }
+  const failed = webhook({ provider: "meta", upload: async () => { throw new Error("storage down"); } });
+  assert.equal((await failed.send({ ...inbound, quoted: quote("wa-old", { thumbnail: "YQ==" }) }, "cs-test-token")).status, 200);
+  assert.equal(replyQuoteText(failed.calls.messages[0].metadata.reply_to), "📷 صورة");
+});
+
+test("a normal message, and a reaction, carry no quote and look nothing up", async () => {
+  const { send, calls } = webhook({ originals: [staffImage] });
+  await send(inbound);
+  await send({ ...inbound, quoted: null });
+  await send({ ...inbound, messageType: "reaction", body: "تفاعل بـ 👍", reactionTo: "wa-image", quoted: quote("wa-image") });
+  assert.equal(calls.messages.length, 3);
+  for (const message of calls.messages) assert.equal("reply_to" in message.metadata, false);
+  assert.equal(calls.lookups.length, 0);
+});
+
+test("drivers and group members are not quoted as the customer", async () => {
+  const driver = "+966503319364";
+  const field = webhook({ provider: "meta", staffPhones: [driver], customerName: "سعيد" });
+  const hers = quote("wa-x", { fromMe: false, messageType: "text", body: "وصلت" });
+  await field.send({ ...inbound, customerPhone: driver, quoted: hers });
+  assert.equal(replyQuoteAuthor(field.calls.messages[0].metadata.reply_to), "سعيد");
+
+  const group = webhook({
+    originals: [{
+      id: "row-g", conversation_id: "group", external_message_sid: "wa-g", sender_account: "openwa",
+      role: "customer", content: "تم", message_type: "text", metadata: { participant_name: "ريم" },
+    }],
+  });
+  await group.send({ ...inbound, chatJid: "123@g.us", quoted: { ...hers, waMessageId: "wa-g" } });
+  await group.send({ ...inbound, chatJid: "123@g.us", quoted: hers });
+  assert.deepEqual(
+    group.calls.messages.map((message) => replyQuoteAuthor(message.metadata.reply_to)),
+    ["ريم", "عضو في المجموعة"],
+  );
+});
+
+test("web and phone label quotes identically", () => {
+  const mobile = load("apps/mobile/lib/reply-quote.ts");
+  const types = [null, "text", "image", "video", "voice", "audio", "document", "file", "sticker", "location", "contacts"];
+  for (const message_type of types) {
+    for (const text of [null, "نص"]) {
+      for (const role of [null, "customer", "agent"]) {
+        for (const media of [undefined, [slot], [{ ...slot, content_type: "video/mp4" }]]) {
+          const replyTo = { message_type, text, role, media };
+          for (const name of ["replyQuoteAuthor", "replyQuoteText", "replyQuoteImagePath"]) {
+            assert.equal(mobile[name](replyTo), { replyQuoteAuthor, replyQuoteText, replyQuoteImagePath }[name](replyTo));
+          }
+        }
+      }
+    }
+  }
+  assert.equal(replyQuoteImagePath({ media: [{ ...slot, content_type: "video/mp4" }] }), null);
 });

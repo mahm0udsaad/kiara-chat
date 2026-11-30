@@ -4,7 +4,7 @@ import { denyIfRouted } from "@/lib/conversation-access";
 import { replyDenialFor } from "@/lib/conversation-reply-access";
 import { getConversationById } from "@/lib/inbox";
 import { sendReply } from "@/lib/interactions";
-import { getAdminSupabaseClient } from "@/lib/supabase/admin";
+import { loadReplyTarget } from "@/lib/reply-context";
 import { parseSenderId as senderId, SenderError } from "@/lib/whatsapp-senders-core";
 
 
@@ -43,24 +43,7 @@ export async function POST(
   const text = (body?.body as string | undefined)?.trim();
   if (!text) return NextResponse.json({ error: "Empty message" }, { status: 400 });
   try {
-    let replyTo: { id: string; role: string; text: string; message_type: string; external_message_sid: string | null } | undefined;
-    if (typeof body?.replyToMessageId === "string") {
-      const admin = getAdminSupabaseClient();
-      const { data: referenced } = await admin
-        .from("messages")
-        .select("id, role, content, message_type, external_message_sid")
-        .eq("id", body.replyToMessageId)
-        .eq("conversation_id", id)
-        .maybeSingle();
-      if (!referenced) return NextResponse.json({ error: "رسالة الرد غير موجودة" }, { status: 400 });
-      replyTo = {
-        id: referenced.id as string,
-        role: referenced.role as string,
-        text: (referenced.content as string | null) ?? "",
-        message_type: referenced.message_type as string,
-        external_message_sid: (referenced.external_message_sid as string | null) ?? null,
-      };
-    }
+    const replyTarget = await loadReplyTarget(id, body?.replyToMessageId);
     const teamMemberId = session.teamMemberId;
     const clientRequestId = typeof body?.idempotencyKey === "string" ? body.idempotencyKey : undefined;
     const result = await sendReply(
@@ -68,7 +51,7 @@ export async function POST(
       { email: session.email, teamMemberId, role: session.role, senderAccountId: senderId(body?.senderAccountId) },
       text,
       clientRequestId,
-      replyTo,
+      replyTarget,
     );
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {

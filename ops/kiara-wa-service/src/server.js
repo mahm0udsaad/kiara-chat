@@ -173,6 +173,111 @@ function mediaNode(message) {
   return entries.find(([, value]) => value) || null;
 }
 
+/** Wrappers WhatsApp puts around a real message (disappearing, view-once…). */
+const QUOTE_WRAPPERS = [
+  "ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension",
+  "documentWithCaptionMessage", "associatedChildMessage", "groupMentionedMessage", "botInvokeMessage",
+];
+function unwrapForQuote(message) {
+  let current = message;
+  for (let depth = 0; depth < 5; depth++) {
+    const wrapper = QUOTE_WRAPPERS.find((key) => current?.[key]?.message);
+    if (!wrapper) break;
+    current = current[wrapper].message;
+  }
+  return current || {};
+}
+
+/** Did this number write the quoted message? null when the ids can't be compared. */
+function quotedFromMe(participant, ownJids) {
+  const author = participant ? jidNormalizedUser(participant) : "";
+  if (!author) return null;
+  const own = ownJids.filter(Boolean).map((jid) => jidNormalizedUser(jid)).filter(Boolean);
+  if (own.includes(author)) return true;
+  // A phone jid never equals a lid, so only a same-kind mismatch proves it
+  // was someone else.
+  const kind = author.split("@")[1];
+  return own.some((jid) => jid.split("@")[1] === kind) ? false : null;
+}
+
+const MAX_QUOTE_TEXT = 1000;
+const MAX_QUOTE_THUMBNAIL_BYTES = 64 * 1024;
+
+/**
+ * The message a swipe-reply answers. WhatsApp hangs it on `contextInfo` of
+ * whichever node carries the reply (text, image, voice, document, location…),
+ * so every node is checked rather than a list of types. The same field also
+ * carries forwards, mentions and disappearing timers, which have no `stanzaId`
+ * and are not replies.
+ *
+ * The id lets Kiara find the original. The copy of its content is only for an
+ * original Kiara never stored; an unreadable copy still leaves the id.
+ */
+function quotedOf(message, ownJids) {
+  const context = Object.values(unwrapForQuote(message))
+    .find((node) => node?.contextInfo?.stanzaId)?.contextInfo;
+  if (!context) return null;
+  const quoted = {
+    waMessageId: context.stanzaId,
+    fromMe: quotedFromMe(context.participant, ownJids),
+    messageType: null,
+    body: "",
+    thumbnail: null,
+  };
+  try {
+    const original = unwrapForQuote(context.quotedMessage);
+    const contentType = getContentType(original);
+    if (!contentType) return quoted;
+    const special = describeSpecial(original, contentType);
+    const [kind, node] = mediaNode(original) || [];
+    const body = special?.body || bodyFromMessage(original) || (kind === "document" && node.fileName) || "";
+    quoted.messageType = special?.messageType || (kind === "audio" && node.ptt ? "voice" : kind) || (body ? "text" : null);
+    quoted.body = body.slice(0, MAX_QUOTE_TEXT);
+    if ((kind === "image" || kind === "video") && node.jpegThumbnail?.length) {
+      const bytes = Buffer.from(node.jpegThumbnail, typeof node.jpegThumbnail === "string" ? "base64" : undefined);
+      if (bytes.length && bytes.length <= MAX_QUOTE_THUMBNAIL_BYTES) quoted.thumbnail = bytes.toString("base64");
+    }
+  } catch (error) {
+    logger.warn({ err: error, id: context.stanzaId }, "quoted content unreadable");
+  }
+  return quoted;
+}
+
+/**
+ * WhatsApp draws an outgoing quote from content we supply, not only from the
+ * id, so each kind of original gets the smallest message of its own kind.
+ */
+const QUOTED_CONTENT = {
+  image: ({ text }) => ({ imageMessage: { mimetype: "image/jpeg", caption: text } }),
+  video: ({ text }) => ({ videoMessage: { mimetype: "video/mp4", caption: text } }),
+  voice: () => ({ audioMessage: { mimetype: "audio/ogg; codecs=opus", ptt: true } }),
+  audio: () => ({ audioMessage: { mimetype: "audio/mpeg", ptt: false } }),
+  document: ({ text, filename }) => ({ documentMessage: { fileName: filename || "file", caption: text } }),
+  file: ({ text, filename }) => ({ documentMessage: { fileName: filename || "file", caption: text } }),
+  sticker: () => ({ stickerMessage: { mimetype: "image/webp" } }),
+  location: () => ({ locationMessage: {} }),
+  contacts: () => ({ contactMessage: {} }),
+};
+
+/**
+ * The `quoted` message Baileys wants for a reply going to `jid`, or null to
+ * send it without a quote. Everything is checked here, before the send:
+ * Baileys throws on a quote with no content, and a send that failed must not
+ * be retried, because it may already have reached the customer.
+ */
+function quotedForSend(quoted, jid) {
+  const id = typeof quoted?.waMessageId === "string" ? quoted.waMessageId.trim() : "";
+  if (!id || typeof quoted.fromMe !== "boolean") return null;
+  const text = typeof quoted.body === "string" ? quoted.body.slice(0, MAX_QUOTE_TEXT) : "";
+  const filename = typeof quoted.filename === "string" ? quoted.filename : "";
+  const build = Object.hasOwn(QUOTED_CONTENT, quoted.messageType) ? QUOTED_CONTENT[quoted.messageType] : null;
+  if (!build && !text) return null;
+  return {
+    key: { remoteJid: jid, fromMe: quoted.fromMe, id },
+    message: build ? build({ text, filename }) : { conversation: text },
+  };
+}
+
 async function postIngest(event) {
   if (!config.ingestUrl || !config.ingestToken) return;
   try {
@@ -344,6 +449,7 @@ async function startSocket() {
         messageType: special?.messageType || mediaEntry?.[0] || "text",
         body: special?.body ?? bodyFromMessage(message),
         reactionTo: special?.reactionTo || null,
+        quoted: quotedOf(msg.message, [sock.user?.id, sock.user?.lid]),
         location: special?.location || null,
         timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
         media,
@@ -541,7 +647,9 @@ app.post("/messages", async (req, res) => {
     if (state !== "ready" || !socket) throw Object.assign(new Error("WhatsApp is not connected"), { status: 503 });
     const content = req.body?.media ? await mediaContent(req.body.media) : { text: String(req.body?.body || "") };
     if (!req.body?.media && !content.text.trim()) throw Object.assign(new Error("message body is required"), { status: 400 });
-    const sent = await socket.sendMessage(waJid(req.body?.to), content);
+    const jid = waJid(req.body?.to);
+    const quoted = quotedForSend(req.body?.quoted, jid);
+    const sent = await socket.sendMessage(jid, content, quoted ? { quoted } : {});
     res.json({ waMessageId: sent.key.id });
   } catch (error) {
     logger.warn({ err: error }, "message send failed");

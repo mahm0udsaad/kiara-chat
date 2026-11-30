@@ -12,7 +12,7 @@ import {
   openWaTransport,
   seedEngineLids,
 } from "@/lib/transport/openwa";
-import type { MessageTransport, OutboundMedia, SendResult } from "@/lib/transport/types";
+import type { MessageTransport, OutboundMedia, SendOptions, SendResult } from "@/lib/transport/types";
 
 /**
  * The orders number — the linked device that tells drivers and specialists
@@ -275,8 +275,8 @@ export async function checkOrdersNumber(): Promise<{ state: string }> {
 }
 
 export const ordersNumber = {
-  sendText(toE164: string, body: string): Promise<SendResult> {
-    return watched(() => openWaTransport.sendText(toE164, body));
+  sendText(toE164: string, body: string, options?: SendOptions): Promise<SendResult> {
+    return watched(() => openWaTransport.sendText(toE164, body, options));
   },
   sendMedia(toE164: string, media: OutboundMedia): Promise<SendResult> {
     return watched(() => openWaTransport.sendMedia(toE164, media));
@@ -286,12 +286,12 @@ export const ordersNumber = {
 /**
  * The same number as an inbox transport, for driver and specialist threads
  * (see `src/lib/staff-threads.ts`). A linked device is a phone: it has no
- * approved templates and no 24-hour window, and it takes no quoted-reply
- * context, so the per-send options are accepted and ignored.
+ * approved templates and no 24-hour window. Text replies can quote a message;
+ * the number is fixed, so `from` is ignored.
  */
 export const ordersNumberTransport: MessageTransport = {
   provider: "openwa",
-  sendText: (toE164, body) => ordersNumber.sendText(toE164, body),
+  sendText: (toE164, body, options) => ordersNumber.sendText(toE164, body, options),
   sendMedia: (toE164, media) => ordersNumber.sendMedia(toE164, media),
   async sendTemplate() {
     throw new Error("TEMPLATES_NOT_SUPPORTED: the orders number sends free-form text");

@@ -1,4 +1,4 @@
-import { isOpenWaEvent } from "@/lib/transport/openwa-events";
+import { isOpenWaEvent, quotedFrom } from "@/lib/transport/openwa-events";
 import { inboxProvider } from "@/lib/transport/inbox-provider";
 import { staffKindForConversation, staffKindForPhone } from "@/lib/staff-threads";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -33,7 +33,9 @@ import {
   messageTypeFromContentType,
   type StoredMediaSlot,
 } from "@/lib/storage-media";
-import type { OpenWaEvent } from "@/lib/transport/types";
+import { clipQuote, resolveReplyTo } from "@/lib/reply-context";
+import type { ReplyTo } from "@/lib/reply-quote";
+import type { OpenWaEvent, OpenWaQuoted } from "@/lib/transport/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -126,6 +128,71 @@ async function quoteReaction(
   const text = ((data?.content as string | null) ?? "").replace(/\s+/g, " ").trim();
   if (!text) return `${body} على رسالة`;
   return `${body} على: «${text.length > 60 ? `${text.slice(0, 60)}…` : text}»`;
+}
+
+/** A preview is a nicety; a slow upload must not hold up the reply itself. */
+const THUMBNAIL_TIMEOUT_MS = 4_000;
+
+async function storeQuoteThumbnail(
+  conversationId: string,
+  base64: string,
+): Promise<StoredMediaSlot | null> {
+  const upload = uploadBase64Media({
+    restaurantId: KIARA_RESTAURANT_ID,
+    conversationId,
+    contentType: "image/jpeg",
+    base64,
+    originalFilename: null,
+  }).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), THUMBNAIL_TIMEOUT_MS);
+  });
+  const slot = await Promise.race([upload, timeout]);
+  clearTimeout(timer);
+  return slot?.storage_path ? slot : null;
+}
+
+/**
+ * The quote above a reply. Kiara's own stored message wins, because the copy
+ * inside the reply comes from the sender's phone and can be altered. That copy
+ * is used only for an original Kiara never stored, and nothing here may fail
+ * the reply: at worst the quote says the original is unavailable.
+ */
+async function replyToFor(
+  conversationId: string,
+  quoted: OpenWaQuoted,
+  account: string,
+): Promise<ReplyTo> {
+  const found = await resolveReplyTo(conversationId, quoted.waMessageId, account).catch(
+    () => null,
+  );
+  if (found?.message_id) return found;
+  const thumbnail = quoted.thumbnail
+    ? await storeQuoteThumbnail(conversationId, quoted.thumbnail)
+    : null;
+  return {
+    external_id: quoted.waMessageId,
+    message_id: null,
+    role: quoted.fromMe === null ? null : quoted.fromMe ? "agent" : "customer",
+    message_type: quoted.messageType,
+    text: clipQuote(quoted.body),
+    ...(thumbnail ? { media: [thumbnail] } : {}),
+  };
+}
+
+/** A driver or specialist is not "العميلة": quote them by their thread's name. */
+async function fieldTeamName(conversationId: string): Promise<string> {
+  try {
+    const { data } = await getAdminSupabaseClient()
+      .from("conversations")
+      .select("customer_name")
+      .eq("id", conversationId)
+      .maybeSingle();
+    return ((data?.customer_name as string | null) ?? "").trim() || "الفريق";
+  } catch {
+    return "الفريق";
+  }
 }
 
 /** How long after the app records a send its own echo can still arrive. */
@@ -375,6 +442,16 @@ export async function POST(request: NextRequest) {
   if (messageType === "reaction" && event.reactionTo) {
     body = await quoteReaction(conversationId, body, event.reactionTo);
     metadata.reaction_to = event.reactionTo;
+  }
+  // A reaction already names its target in its own text.
+  const quoted = messageType === "reaction" ? null : quotedFrom(event);
+  if (quoted) {
+    const replyTo = await replyToFor(conversationId, quoted, account);
+    if (replyTo.role === "customer" && !replyTo.sender_name) {
+      if (groupJid) replyTo.sender_name = "عضو في المجموعة";
+      else if (fieldTeamOnly) replyTo.sender_name = await fieldTeamName(conversationId);
+    }
+    metadata.reply_to = replyTo;
   }
   if (event.location) metadata.location = event.location;
   if (mediaSlots.length) metadata.media = mediaSlots;

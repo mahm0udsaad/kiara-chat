@@ -12,7 +12,9 @@ import {
   AlertCircle,
   MapPin,
 } from "lucide-react";
+import { ReplyQuote } from "@/components/inbox/reply-quote";
 import { formatDayLabel } from "@/lib/format";
+import type { ReplyTo } from "@/lib/reply-quote";
 import { cn } from "@/lib/utils";
 import type { Message, MediaSlot } from "@/lib/types";
 
@@ -265,36 +267,6 @@ function emptyMessageLabel(messageType: string): string {
   }
 }
 
-type ReplyTo = { role?: string | null; text?: string | null; message_type?: string | null };
-
-/**
- * The message a swipe-reply answers, quoted above it as WhatsApp does. Without
- * it "أبي هذا" under two offers reads as whichever one staff guess.
- */
-function ReplyQuote({ replyTo, isCustomer }: { replyTo: ReplyTo; isCustomer: boolean }) {
-  const who =
-    replyTo.role === "customer" ? "العميلة" : replyTo.role ? "كيارا" : "رسالة سابقة";
-  const text =
-    replyTo.text ||
-    (replyTo.message_type && MEDIA_TYPES.has(replyTo.message_type)
-      ? "📎 وسائط"
-      : "رسالة لم تُحفظ في كيارا");
-  return (
-    <div
-      dir="rtl"
-      className={cn(
-        "mb-1.5 rounded-lg border-s-4 px-2 py-1 text-xs",
-        isCustomer
-          ? "border-[var(--brand)] bg-slate-100 text-slate-700"
-          : "border-white/70 bg-white/15 text-white/90"
-      )}
-    >
-      <p className="font-semibold">↩︎ ردًا على {who}</p>
-      <p className="line-clamp-3 whitespace-pre-wrap">{text}</p>
-    </div>
-  );
-}
-
 export function MessageBubble({ message }: { message: Message }) {
   const isCustomer = message.role === "customer";
   const isSystem = message.role === "system";
@@ -342,6 +314,7 @@ export function MessageBubble({ message }: { message: Message }) {
             bubbleColor
           )}
         >
+          {quote}
           {label ? <p className="whitespace-pre-wrap">{label}</p> : null}
           {url ? (
             <a

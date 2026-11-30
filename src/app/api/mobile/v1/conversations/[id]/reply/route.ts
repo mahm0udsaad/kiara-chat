@@ -1,6 +1,7 @@
 import { replyDenialFor } from "@/lib/conversation-reply-access";
 import { getConversationById } from "@/lib/inbox";
 import { sendReply } from "@/lib/interactions";
+import { loadReplyTarget } from "@/lib/reply-context";
 import {
   authorizeMobileRequest,
   mobileData,
@@ -69,6 +70,12 @@ export async function POST(
       return mobileError(denial.status, denial.code, denial.message);
     }
 
+    const replyTarget = await loadReplyTarget(
+      id,
+      payload && typeof payload === "object" && "replyToMessageId" in payload
+        ? (payload as { replyToMessageId?: unknown }).replyToMessageId
+        : null,
+    );
     const result = await sendReply(
       id,
       {
@@ -83,6 +90,7 @@ export async function POST(
       },
       text,
       idempotencyKey,
+      replyTarget,
     );
     return mobileData(
       {

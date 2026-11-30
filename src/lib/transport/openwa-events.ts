@@ -1,4 +1,4 @@
-import type { OpenWaEvent } from "./types";
+import type { OpenWaEvent, OpenWaQuoted } from "./types";
 
 const PRESENCE = new Set(["unavailable", "available", "composing", "recording", "paused"]);
 const ACKS = new Set(["sent", "delivered", "read", "failed"]);
@@ -41,4 +41,28 @@ export function isOpenWaEvent(value: unknown): value is OpenWaEvent {
     && typeof blob.contentType === "string" && !!blob.contentType.trim()
     && optionalString(blob.filename)))) return false;
   return true;
+}
+
+/** Above the engine's own 64 KB limit, once base64-encoded. */
+const MAX_THUMBNAIL_CHARS = 100_000;
+
+/**
+ * The quote on a message event, or null. Read apart from `isOpenWaEvent` so a
+ * malformed quote costs only the quote, never the customer's reply.
+ */
+export function quotedFrom(event: { quoted?: unknown }): OpenWaQuoted | null {
+  const quoted = event.quoted;
+  if (!record(quoted) || typeof quoted.waMessageId !== "string") return null;
+  const waMessageId = quoted.waMessageId.trim();
+  if (!waMessageId) return null;
+  const { fromMe, messageType, body, thumbnail } = quoted;
+  return {
+    waMessageId,
+    fromMe: typeof fromMe === "boolean" ? fromMe : null,
+    messageType: typeof messageType === "string" && messageType ? messageType : null,
+    body: typeof body === "string" ? body : "",
+    thumbnail: typeof thumbnail === "string" && thumbnail && thumbnail.length <= MAX_THUMBNAIL_CHARS
+      ? thumbnail
+      : null,
+  };
 }

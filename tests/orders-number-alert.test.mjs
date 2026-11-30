@@ -214,3 +214,12 @@ test("an unreachable engine on the check is reported as a server problem", async
   await mod.checkOrdersNumber();
   assert.match(pushes[0].title, /لا يستجيب/);
 });
+
+test("a field-team reply hands its quote to the engine", async () => {
+  const { mod, setEngine } = setup();
+  const sends = [];
+  setEngine(async (...args) => { sends.push(args); return { providerMessageId: "wa-1" }; });
+  const quoted = { waMessageId: "wa-original", fromMe: false, messageType: "text", body: "وصلت", filename: null };
+  await mod.ordersNumberTransport.sendText("+966500000001", "تمام", { from: null, quoted });
+  assert.deepEqual(sends, [["+966500000001", "تمام", { from: null, quoted }]]);
+});

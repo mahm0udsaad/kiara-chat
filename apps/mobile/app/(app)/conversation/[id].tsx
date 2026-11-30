@@ -12,13 +12,13 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Image } from "expo-image";
 
 import { BookingSheet } from "@/components/inbox/booking-sheet";
 import { CallControl } from "@/components/inbox/call-control";
 import { Composer, type ReplyTarget } from "@/components/inbox/composer";
 import { MessageResendSheet } from "@/components/inbox/message-resend-sheet";
 import { OutboxBubble } from "@/components/inbox/outbox-bubble";
+import { ReplyQuote } from "@/components/inbox/reply-quote";
 import { ConversationActionsButton } from "@/components/conversation-actions-button";
 import {
   MEDIA_MESSAGE_TYPES,
@@ -56,16 +56,16 @@ import {
   useDeleteMessage,
   useDismissBookingRequest,
   useMarkConversationRead,
-  useMediaUrl,
   useSenders,
   useTakeConversation,
   useTakeOverConversation,
   useUpdateConversationActions,
 } from "@/lib/queries";
+import type { ReplyTo } from "@/lib/reply-quote";
 import { tapFeedback } from "@/lib/haptics";
 import { useTheme } from "@/providers/theme-provider";
 import { useIsTyping } from "@/providers/inbox-live-provider";
-import type { ConversationMessage, MediaSlot } from "@/types/api";
+import type { ConversationMessage } from "@/types/api";
 import { markChatInteraction, useChatScreenPresence } from "@/lib/employee-presence";
 import { useOutbox } from "@/lib/outbox";
 import type { OutboxEntry } from "@/lib/outbox-core";
@@ -141,13 +141,6 @@ function emptyMessageLabel(messageType: string): string {
       return MEDIA_MESSAGE_TYPES.has(messageType) ? "رسالة وسائط" : "رسالة بدون نص";
   }
 }
-
-type ReplyTo = {
-  role?: string | null;
-  text?: string | null;
-  message_type?: string | null;
-  media?: MediaSlot[];
-};
 
 function MessageDeliveryIndicator({ status }: { status: string | null | undefined }) {
   const { colors } = useTheme();
@@ -229,64 +222,6 @@ function replyToOf(message: ConversationMessage): ReplyTo | null {
   return value && typeof value === "object" ? (value as ReplyTo) : null;
 }
 
-/**
- * The message a swipe-reply answers, quoted above it as WhatsApp does. Without
- * it "أبي هذا" under two offers reads as whichever one staff guess.
- */
-function ReplyQuote({ replyTo, outbound }: { replyTo: ReplyTo; outbound: boolean }) {
-  const { colors } = useTheme();
-  const image = replyTo.message_type === "image" ? replyTo.media?.[0] : null;
-  const media = useMediaUrl(image?.storage_path ?? null, Boolean(image?.storage_path));
-  const who =
-    replyTo.role === "customer" ? "العميلة" : replyTo.role ? "كيارا" : "رسالة سابقة";
-  const text =
-    replyTo.text ||
-    (replyTo.message_type && MEDIA_MESSAGE_TYPES.has(replyTo.message_type)
-      ? "📎 وسائط"
-      : "رسالة لم تُحفظ في كيارا");
-  return (
-    <View
-      style={{
-        flexDirection: "row-reverse",
-        alignItems: "center",
-        gap: 2,
-        paddingHorizontal: spacing.sm,
-        paddingVertical: spacing.xs + 1,
-        borderRadius: radius.sm,
-        borderRightWidth: 3,
-        borderRightColor: outbound ? colors.onBrand : colors.brand,
-        backgroundColor: outbound ? "rgba(255,255,255,0.15)" : colors.surfaceSunken,
-      }}
-    >
-      {media.data?.url ? (
-        <Image
-          source={media.data.url}
-          contentFit="cover"
-          transition={120}
-          accessibilityLabel="الصورة التي تم الرد عليها"
-          style={{
-            width: 58,
-            height: 58,
-            borderRadius: radius.sm,
-            backgroundColor: outbound ? "rgba(255,255,255,0.12)" : colors.surface,
-          }}
-        />
-      ) : null}
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ ...type.caption, fontWeight: "600", color: outbound ? colors.onBrand : colors.brand, ...rtlText }}>
-          {`↩︎ ردًا على ${who}`}
-        </Text>
-        <Text
-          numberOfLines={3}
-          style={{ ...type.footnote, color: outbound ? colors.onBrand : colors.textSecondary, ...rtlText }}
-        >
-          {text}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
 const MessageBubble = memo(function MessageBubble({
   message,
   onResend,
@@ -346,6 +281,9 @@ const MessageBubble = memo(function MessageBubble({
       ? message.metadata.participant_name.trim()
       : "";
 
+  const replyTo = replyToOf(message);
+  const quote = replyTo ? <ReplyQuote replyTo={replyTo} outbound={outbound} /> : null;
+
   if (rendersAsLocation) {
     const label = sharedLocation?.label || "موقع مُرسل";
     const url = sharedLocation?.url ?? null;
@@ -368,6 +306,7 @@ const MessageBubble = memo(function MessageBubble({
             {speaker}
           </Text>
         ) : null}
+        {quote}
         <Pressable
           accessibilityRole={url ? "link" : "text"}
           accessibilityLabel={
@@ -484,9 +423,7 @@ const MessageBubble = memo(function MessageBubble({
         </Text>
       ) : null}
 
-      {replyToOf(message) ? (
-        <ReplyQuote replyTo={replyToOf(message)!} outbound={outbound} />
-      ) : null}
+      {quote}
 
       {slots.map((slot, index) => (
         <MediaAttachment

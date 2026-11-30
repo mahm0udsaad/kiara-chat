@@ -4,6 +4,7 @@ import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
 import { after } from "next/server";
 import { healFailedMetaMedia, messagesNeedingHeal } from "@/lib/media-heal";
 import { canViewConversation } from "@/lib/conversation-meta";
+import { replyMayHaveMedia, type ReplyTo } from "@/lib/reply-quote";
 import type { Conversation, Message } from "@/lib/types";
 
 /** Who is asking — decides whether exclusively-routed chats are visible. */
@@ -147,16 +148,10 @@ export interface MessagePage {
   hasMore: boolean;
 }
 
-type ReplyReference = {
-  message_id?: unknown;
-  external_id?: unknown;
-  media?: unknown;
-};
-
 /**
  * Attach the quoted message's stored media to reply metadata.
  *
- * New Meta replies freeze this at ingest time, but older rows only contain
+ * New replies freeze this at ingest time, but older rows only contain
  * the quoted message id. Resolving a page in one bounded batch makes those
  * existing replies useful too, without one query per bubble.
  */
@@ -169,8 +164,10 @@ async function withReplyMedia(
   const externalIds = new Set<string>();
 
   for (const message of messages) {
-    const reply = message.metadata?.reply_to as ReplyReference | undefined;
+    const reply = message.metadata?.reply_to as ReplyTo | undefined;
     if (!reply || (Array.isArray(reply.media) && reply.media.length)) continue;
+    // Most replies quote plain text, which has no picture to fetch.
+    if (!replyMayHaveMedia(reply)) continue;
     if (typeof reply.message_id === "string" && reply.message_id) {
       internalIds.add(reply.message_id);
     } else if (typeof reply.external_id === "string" && reply.external_id) {
@@ -216,7 +213,7 @@ async function withReplyMedia(
 
   return messages.map((message) => {
     const metadata = message.metadata ?? {};
-    const reply = metadata.reply_to as ReplyReference | undefined;
+    const reply = metadata.reply_to as ReplyTo | undefined;
     if (!reply || (Array.isArray(reply.media) && reply.media.length)) return message;
     const key =
       typeof reply.message_id === "string" && reply.message_id
