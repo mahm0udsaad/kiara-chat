@@ -17,7 +17,7 @@ create function pg_temp.approve_service(oid uuid,pid uuid) returns jsonb languag
  '11111111-1111-1111-1111-111111111111','a0000000-0000-0000-0000-000000000001','admin','نص الأخصائية المعدّل','نص السائق المعدّل');
 $$;
 do $$
-declare oid uuid; pid uuid; second_preview uuid; result jsonb; service_id uuid;
+declare oid uuid; next_id uuid; pid uuid; second_preview uuid; result jsonb; service_id uuid;
 begin
  insert into public.driver_orders(restaurant_id,conversation_id,specialist_id,driver_id,arrival_at,customer_location,customer_phone,duration_minutes,status)
  values('2ba8f6c8-aff9-4147-8f13-cdcb732de698','d0000000-0000-0000-0000-000000000001',
@@ -59,6 +59,16 @@ begin
  perform kiara_test.raises($q$insert into public.driver_orders(restaurant_id,conversation_id,arrival_at,customer_location,customer_phone,duration_minutes,rekaz_source_id)
  values('2ba8f6c8-aff9-4147-8f13-cdcb732de698','d0000000-0000-0000-0000-000000000001','2035-01-01 13:00Z','الرياض','+966555000001',45,'service-new')$q$,
  'RESERVATION_ALREADY_LINKED','linked addition cannot create a second driver order');
+ -- The next booking with the same specialist blocks the extension while it is
+ -- live, and stops blocking it once it is cancelled.
+ insert into public.driver_orders(restaurant_id,conversation_id,specialist_id,arrival_at,customer_location,customer_phone,duration_minutes,status)
+ select restaurant_id,conversation_id,specialist_id,arrival_at+make_interval(mins=>duration_minutes+1),'الرياض','+966555000002',120,'pending'
+ from public.driver_orders where id=oid returning id into next_id;
+ pid:=pg_temp.service_preview(oid);
+ perform kiara_test.raises(format('select pg_temp.approve_service(%L,%L)',oid,pid),'SCHEDULE_CONFLICT','a live next booking still blocks the extension');
+ update public.driver_orders set status='cancelled',dispatch_state='cancelled' where id=next_id;
+ perform pg_temp.approve_service(oid,pid);
+ perform kiara_test.ok((select duration_minutes=135 from public.driver_orders where id=oid),'a cancelled next booking does not block the extension');
  pid:=pg_temp.service_preview(oid);
  insert into public.field_order_progress(
    order_id,restaurant_id,driver_confirmed_at,driver_arrived_at,

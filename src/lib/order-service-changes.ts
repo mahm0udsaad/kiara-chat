@@ -319,6 +319,9 @@ export async function previewServiceChange(
     .select("id,arrival_at,duration_minutes,specialist_id,driver_id")
     .eq("restaurant_id", tenant)
     .neq("id", orderId)
+    // A cancelled order keeps its staff and time, but nobody is going to it.
+    // `kiara_approve_service_change` applies the same rule.
+    .neq("status", "cancelled")
     .gte("arrival_at", timing.oldEnd)
     .lt("arrival_at", timing.newEnd)
     .or(
