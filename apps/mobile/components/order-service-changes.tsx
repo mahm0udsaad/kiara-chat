@@ -122,6 +122,8 @@ export function OrderServiceChanges({ orderId }: { orderId: string }) {
                   <Text style={text}>
                     {c.kind === "update"
                       ? "تعديل في ركاز"
+                      : c.kind === "merge"
+                      ? "حجز زبونة أخرى قد يكون في نفس البيت"
                       : "خدمة محتملة من ركاز"}
                     : {c.name} · {c.minutes} دقيقة
                   </Text>
@@ -138,7 +140,7 @@ export function OrderServiceChanges({ orderId }: { orderId: string }) {
                     }
                   />
                   {list.services
-                    .filter((s) => !s.sourceId)
+                    .filter((s) => !s.sourceId && c.kind !== "merge")
                     .map((s) => (
                       <PrimaryButton
                         key={s.id}

@@ -65,6 +65,93 @@ async function context(orderId: string) {
     },
   };
 }
+/**
+ * Another customer's booking that staff may join to this visit: not sent yet,
+ * the same specialist, around the time this visit ends. Nothing in the data
+ * says two customers share a house (Rekaz rarely carries a location), so this
+ * only suggests it and staff confirm. `kiara_approve_service_change` checks it
+ * again when they approve.
+ */
+async function mergeableOrders(ctx: Awaited<ReturnType<typeof context>>) {
+  const { order, progress } = ctx;
+  if (
+    order.status !== "sent" ||
+    !order.specialist_id ||
+    !order.driver_id ||
+    progress.completed ||
+    progress.returned
+  )
+    return [];
+  const arrival = Date.parse(order.arrival_at);
+  const end =
+    Date.parse(progress.started ?? order.arrival_at) +
+    order.duration_minutes * 60_000;
+  const found = await db()
+    .from("driver_orders")
+    .select("*")
+    .eq("restaurant_id", tenant)
+    .neq("id", order.id)
+    .eq("status", "pending")
+    .in("dispatch_state", ["idle", "failed"])
+    .is("sent_at", null)
+    .is("merged_into_order_id", null)
+    .is("second_specialist_id", null)
+    .not("rekaz_source_id", "is", null)
+    .eq("specialist_id", order.specialist_id)
+    .gte("arrival_at", new Date(arrival - 30 * 60_000).toISOString())
+    .lte("arrival_at", new Date(end + 60 * 60_000).toISOString());
+  // The code can be live before its migration: no column, nothing to suggest.
+  if (found.error && /merged_into_order_id/.test(found.error.message))
+    return [];
+  check(found.error);
+  const guests = (found.data ?? []).filter(
+    (guest) =>
+      day(guest.arrival_at) === day(order.arrival_at) &&
+      normalizePhone(guest.customer_phone) !==
+        normalizePhone(order.customer_phone),
+  );
+  if (!guests.length) return [];
+  const [services, sources] = await Promise.all([
+    db()
+      .from("order_visit_services")
+      .select("order_id,name,minutes")
+      .eq("restaurant_id", tenant)
+      .in("order_id", guests.map((guest) => guest.id))
+      .order("starts_at"),
+    db()
+      .from("rekaz_reservations")
+      .select("source_id,payload,payload_hash,status,removed_at")
+      .eq("restaurant_id", tenant)
+      .in("source_id", guests.map((guest) => guest.rekaz_source_id)),
+  ]);
+  [services.error, sources.error].forEach(check);
+  return guests.flatMap((guest) => {
+    const own = (services.data ?? []).filter((s) => s.order_id === guest.id);
+    const source = (sources.data ?? []).find(
+      (r) => r.source_id === guest.rekaz_source_id,
+    );
+    if (
+      !own.length ||
+      !source ||
+      source.removed_at ||
+      // Not "Done": Rekaz bookings are often closed before the work is
+      // finished. This order's own state says whether it went out.
+      source.status === "Cancelled"
+    )
+      return [];
+    return [
+      {
+        order: guest,
+        source,
+        name: own.map((s) => s.name).join("، ").slice(0, 300),
+        minutes: own.reduce((sum, s) => sum + Number(s.minutes), 0),
+        customerName: String(
+          (source.payload as Row | null)?.customerName ?? "",
+        ).trim(),
+      },
+    ];
+  });
+}
 export async function listServiceChanges(orderId: string) {
   const ctx = await context(orderId);
   const from = new Date(
@@ -117,6 +204,14 @@ export async function listServiceChanges(orderId: string) {
     sync.error,
     specialist.error,
   ].forEach(check);
+  const merges = (await mergeableOrders(ctx)).filter(
+    ({ source }) =>
+      !(dismissals.data ?? []).some(
+        (d) =>
+          d.source_id === source.source_id &&
+          d.payload_hash === source.payload_hash,
+      ),
+  );
   const ids = (reservations.data ?? []).map((r) => r.source_id);
   const links = ids.length
     ? await db()
@@ -203,7 +298,23 @@ export async function listServiceChanges(orderId: string) {
       minutes: s.minutes,
       sourceId: s.source_id,
     })),
-    candidates,
+    candidates: [
+      ...candidates,
+      ...merges.map((merge) => ({
+        sourceId: merge.source.source_id as string,
+        sourceHash: merge.source.payload_hash as string,
+        name: merge.name,
+        minutes: merge.minutes,
+        serviceId: null,
+        kind: "merge",
+        reasons: [
+          `حجز زبونة أخرى: ${merge.customerName || merge.order.customer_phone}`,
+          `موعدها ${time(merge.order.arrival_at)} مع نفس الأخصائية`,
+          "اعتمدي الضم فقط إذا كانت في نفس البيت",
+          "مشوار واحد للسائق دون تكلفة إضافية",
+        ],
+      })),
+    ],
     notifications: notifications.data ?? [],
     syncedAt: sync.data?.[0]?.completed_at ?? null,
     canAdd:
@@ -220,7 +331,8 @@ export async function previewServiceChange(
   input: Row,
   session: KiaraSession,
 ) {
-  const { order, services, progress } = await context(orderId);
+  const ctx = await context(orderId);
+  const { order, services, progress } = ctx;
   if (progress.completed || progress.returned)
     throw new Error("انتهت الزيارة؛ أنشئي زيارة جديدة للخدمة الجديدة.");
   if (order.status !== "sent")
@@ -228,6 +340,7 @@ export async function previewServiceChange(
   if (!order.specialist_id || !order.driver_id)
     throw new Error("حددي الأخصائية والسائق أولًا.");
   let source: Row | null = null;
+  let merge: Awaited<ReturnType<typeof mergeableOrders>>[number] | undefined;
   if (typeof input.sourceId === "string" && input.sourceId) {
     const result = await db()
       .from("rekaz_reservations")
@@ -237,17 +350,23 @@ export async function previewServiceChange(
       .maybeSingle();
     check(result.error);
     source = result.data;
+    if (!input.serviceId && !input.reconcile)
+      merge = (await mergeableOrders(ctx)).find(
+        (m) => m.source.source_id === input.sourceId,
+      );
     if (
       !source ||
       source.removed_at ||
-      ["Cancelled", "Done"].includes(String(source.status))
+      source.status === "Cancelled" ||
+      (source.status === "Done" && !merge)
     )
       throw new Error("الحجز غير متاح في ركاز.");
     const p = source.payload as Row;
     if (
-      !normalizePhone(String(p.customerPhone ?? "")) ||
-      normalizePhone(String(p.customerPhone)) !==
-        normalizePhone(order.customer_phone)
+      !merge &&
+      (!normalizePhone(String(p.customerPhone ?? "")) ||
+        normalizePhone(String(p.customerPhone)) !==
+          normalizePhone(order.customer_phone))
     )
       throw new Error("حجز ركاز لعميلة مختلفة.");
     const linked = await db()
@@ -257,7 +376,7 @@ export async function previewServiceChange(
       .eq("source_id", input.sourceId)
       .maybeSingle();
     check(linked.error);
-    if (linked.data && linked.data.order_id !== orderId)
+    if (linked.data && linked.data.order_id !== (merge?.order.id ?? orderId))
       throw new Error("الخدمة مرتبطة بزيارة أخرى.");
   }
   const existing = input.serviceId
@@ -276,8 +395,12 @@ export async function previewServiceChange(
   if (input.reconcile && (!source || !existing || existing.source_id))
     throw new Error("اختاري خدمة يدوية غير مرتبطة بموضوع ركاز.");
   const p = (source?.payload ?? {}) as Row;
-  const name = String(source ? (p.service ?? "") : (input.name ?? "")).trim();
-  const minutes = Number(source ? p.durationMinutes : input.minutes);
+  const name = String(
+    merge ? merge.name : source ? (p.service ?? "") : (input.name ?? ""),
+  ).trim();
+  const minutes = Number(
+    merge ? merge.minutes : source ? p.durationMinutes : input.minutes,
+  );
   if (
     source &&
     existing?.source_id &&
@@ -288,7 +411,7 @@ export async function previewServiceChange(
     throw new Error("اسم الخدمة مطلوب، بحد أقصى ٣٠٠ حرف.");
   if (source && day(String(source.arrival_at)) !== day(order.arrival_at))
     throw new Error("الحجز ليس في يوم هذه الزيارة.");
-  const timing = planServiceChange({
+  const plan = (now: string) => planServiceChange({
     arrivalAt: order.arrival_at,
     durationMinutes: order.duration_minutes,
     serviceStartedAt: progress.started,
@@ -310,17 +433,23 @@ export async function previewServiceChange(
       : typeof input.startsAt === "string" && input.startsAt
         ? input.startsAt
         : source
-          ? String(source.arrival_at)
+          ? String(merge ? merge.order.arrival_at : source.arrival_at)
           : undefined,
-    now: new Date().toISOString(),
+    now,
   });
+  // A joined booking already has its own time, so it runs from then, however
+  // late staff join it. Once that time has passed, it runs from now.
+  const now = new Date().toISOString();
+  let timing = plan(merge ? order.arrival_at : now);
+  if (merge && Date.parse(timing.newEnd) <= Date.parse(now)) timing = plan(now);
   const conflicts = await db()
     .from("driver_orders")
-    .select("id,arrival_at,duration_minutes,specialist_id,driver_id")
+    .select("*")
     .eq("restaurant_id", tenant)
     .neq("id", orderId)
-    // A cancelled order keeps its staff and time, but nobody is going to it.
-    // `kiara_approve_service_change` applies the same rule.
+    // A cancelled order keeps its staff and time, but nobody is going to it. A
+    // joined booking has no trip of its own.
+    // `kiara_approve_service_change` applies the same rules.
     .neq("status", "cancelled")
     .gte("arrival_at", timing.oldEnd)
     .lt("arrival_at", timing.newEnd)
@@ -328,14 +457,33 @@ export async function previewServiceChange(
       `specialist_id.eq.${order.specialist_id},driver_id.eq.${order.driver_id}`,
     );
   check(conflicts.error);
-  if (conflicts.data?.length)
-    throw new Error(
-      "التمديد يتعارض مع موعد تالٍ للأخصائية أو السائق. عدّلي إسناد الموعد التالي أولًا.",
+  const blocking = (conflicts.data ?? []).filter(
+    (other) => !other.merged_into_order_id && other.id !== merge?.order.id,
+  );
+  if (blocking.length) {
+    const joinable = (await mergeableOrders(ctx)).some((m) =>
+      blocking.some((other) => other.id === m.order.id),
     );
+    if (joinable && !merge)
+      throw new Error(
+        "هذا الوقت محجوز لزبونة أخرى مع نفس الأخصائية. إذا كانت في نفس البيت، حدّثي الخدمات واختاري حجزها من الاقتراحات بدل إضافته يدويًا.",
+      );
+    const who = blocking.some((b) => b.specialist_id === order.specialist_id)
+      ? "للأخصائية"
+      : "للسائق";
+    throw new Error(
+      `التمديد يتعارض مع موعد آخر ${who} (${time(blocking[0].arrival_at)}). عدّلي إسناد ذلك الموعد أولًا.`,
+    );
+  }
   const extension = timing.extensionMinutes;
   const specialistTitle = "تحديث خدمات الزيارة";
   const driverTitle = "تحديث موعد استلام الأخصائية";
-  let specialistMessage = `${existing ? "تم تعديل" : "تمت إضافة"} خدمة ${name} (${minutes} دقيقة) واعتماد تنفيذها ضمن زيارة العميلة ${order.customer_phone}.\nالانتهاء المتوقع: ${time(timing.newEnd)}.`;
+  const guestLabel = merge
+    ? [merge.customerName, merge.order.customer_phone].filter(Boolean).join(" ")
+    : "";
+  let specialistMessage = merge
+    ? `أُضيفت خدمات زبونة أخرى في نفس البيت إلى زيارتك الحالية: ${guestLabel}.\nالخدمات: ${name} (${minutes} دقيقة).\nالانتهاء المتوقع: ${time(timing.newEnd)}.`
+    : `${existing ? "تم تعديل" : "تمت إضافة"} خدمة ${name} (${minutes} دقيقة) واعتماد تنفيذها ضمن زيارة العميلة ${order.customer_phone}.\nالانتهاء المتوقع: ${time(timing.newEnd)}.`;
   const driverMessage = `تحديث زيارة العميلة ${order.customer_phone}: ${name}.\n${extension > 0 ? `زاد وقت الانتظار المتوقع ${extension} دقيقة بسبب الخدمة المضافة.` : extension < 0 ? `انخفضت مدة الزيارة ${-extension} دقيقة.` : "لم يتغير وقت الانتظار المتوقع."}\n${order.trip_type === "round_trip" ? "موعد استلام الأخصائية المتوقع" : "وقت انتهاء الزيارة المتوقع (الرحلة ذهاب فقط)"}: ${time(timing.newEnd)}.`;
   const specialist = await db()
     .from("specialists")
@@ -364,7 +512,7 @@ export async function previewServiceChange(
           existing: Boolean(existing),
           name,
           minutes,
-          customerPhone: order.customer_phone,
+          customerPhone: merge ? guestLabel : order.customer_phone,
           endsAt: timing.newEnd,
         },
       );
@@ -375,6 +523,9 @@ export async function previewServiceChange(
     sourceId: source?.source_id ?? null,
     sourceHash: source?.payload_hash ?? null,
     serviceId: existing?.id ?? null,
+    ...(merge
+      ? { mergeOrderId: merge.order.id, mergeVersion: merge.order.version }
+      : {}),
     specialistTitle,
     driverTitle,
   };

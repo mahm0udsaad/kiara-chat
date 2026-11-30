@@ -162,6 +162,8 @@ type LocalOrderRow = {
   status: string;
   sent_at: string | null;
   rekaz_source_id: string | null;
+  /** The visit that carries this booking: same house, no trip of its own. */
+  merged_into_order_id?: string | null;
   updated_at: string | null;
   updated_by: string | null;
 };
@@ -241,7 +243,7 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
     pageRowsByDay<LocalOrderRow>(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
       admin
         .from("driver_orders")
-        .select("id, conversation_id, customer_phone, specialist_id, second_specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, price, return_price, status, sent_at, rekaz_source_id, updated_at, updated_by")
+        .select("id, conversation_id, customer_phone, specialist_id, second_specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, price, return_price, status, sent_at, rekaz_source_id, merged_into_order_id, updated_at, updated_by")
         .eq("restaurant_id", KIARA_RESTAURANT_ID)
         .gte("arrival_at", sliceStart)
         .lt("arrival_at", sliceEnd)
@@ -300,6 +302,11 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
   const progressByOrder = new Map(
     progressRows.map((row) => [row.order_id, row]),
   );
+  // A joined booking's time belongs to the visit that carries it.
+  const joinedMinutes = new Map<string, number>();
+  for (const { merged_into_order_id: hostId, duration_minutes: minutes } of locals) {
+    if (hostId) joinedMinutes.set(hostId, (joinedMinutes.get(hostId) ?? 0) + minutes);
+  }
   const driverNames = new Map(
     driverRows.map((row) => [row.id, row.full_name ?? null]),
   );
@@ -386,8 +393,15 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
         : "done" as const
       : null;
     const isNotDone = !isCancelled && completionOutcome === "not_done";
+    // A joined booking has no field steps. It is done when its visit is, but
+    // the first customer's "not done" says nothing about this one.
+    const hostId = order.local?.merged_into_order_id ?? null;
+    const hostProgress = hostId ? progressByOrder.get(hostId) : undefined;
     const isFieldCompleted =
-      !isCancelled && Boolean(progress?.completed_at) && !isNotDone;
+      !isCancelled &&
+      !isNotDone &&
+      (Boolean(progress?.completed_at) ||
+        (Boolean(hostProgress?.completed_at) && hostProgress?.completion_outcome !== "not_done"));
     const isRekazDone =
       !isCancelled &&
       order.reservations.length > 0 &&
@@ -424,8 +438,10 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
     transportRevenue += tripRevenue;
     refunded += orderRefund;
 
-    if (order.local && !isCancelled) {
+    // Timing, trips and problems are judged on the visit that carries it.
+    if (order.local && !isCancelled && !hostId) {
       const local = order.local;
+      const extraMinutes = joinedMinutes.get(local.id) ?? 0;
       if (progress?.completed_at && completionOutcome) {
         outcomes.push({
           orderId: local.id,
@@ -454,7 +470,7 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
               .reduce((earliest, at) => (Date.parse(at) < Date.parse(earliest) ? at : earliest)),
             liveReservations.reduce(
               (sum, row) => sum + Math.max(Number(row.payload.durationMinutes) || 0, 0),
-              0,
+              extraMinutes,
             ),
             progress?.completed_at,
             progress?.service_started_at,

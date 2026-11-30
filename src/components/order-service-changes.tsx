@@ -168,6 +168,8 @@ export function OrderServiceChanges({
                   <strong>
                     {c.kind === "update"
                       ? "تعديل في ركاز"
+                      : c.kind === "merge"
+                      ? "حجز زبونة أخرى قد يكون في نفس البيت"
                       : "خدمة محتملة من ركاز"}
                     : {c.name} · {c.minutes} دقيقة
                   </strong>
@@ -185,7 +187,7 @@ export function OrderServiceChanges({
                     مراجعة واعتماد
                   </Button>
                   {list.services
-                    .filter((s) => !s.sourceId)
+                    .filter((s) => !s.sourceId && c.kind !== "merge")
                     .map((s) => (
                       <Button
                         key={s.id}

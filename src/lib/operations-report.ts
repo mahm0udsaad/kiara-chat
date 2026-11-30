@@ -131,6 +131,8 @@ type OrderRow = {
   duration_minutes: number;
   customer_phone: string;
   rekaz_source_id: string | null;
+  /** The visit that carries this booking: same house, no trip of its own. */
+  merged_into_order_id?: string | null;
   price: number | null;
   return_price: number | null;
 };
@@ -362,7 +364,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       settle(pageRowsByDay(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
         admin
           .from("driver_orders")
-          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, price, return_price")
+          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price")
           .eq("restaurant_id", KIARA_RESTAURANT_ID)
           .gte("arrival_at", sliceStart)
           .lt("arrival_at", sliceEnd)
@@ -461,6 +463,15 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
   for (const order of orders) if (order.rekaz_source_id) orderBySource.set(order.rekaz_source_id, order);
   const progressByOrder = new Map(progress.map((row) => [row.order_id, row]));
   const completedAtByOrder = new Map(progress.map((row) => [row.order_id, row.completed_at]));
+  // A joined booking is finished when the visit that carries it is, and its
+  // time counts toward that visit. It has no timing of its own.
+  const joinedMinutes = new Map<string, number>();
+  for (const order of orders) {
+    const hostId = order.merged_into_order_id;
+    if (!hostId) continue;
+    joinedMinutes.set(hostId, (joinedMinutes.get(hostId) ?? 0) + order.duration_minutes);
+    completedAtByOrder.set(order.id, completedAtByOrder.get(hostId) ?? null);
+  }
   // Only the orders inside the range: a progress row is fetched for every
   // order ever, and averaging all of them would answer a question about this
   // week with last quarter's numbers.
@@ -529,10 +540,13 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
   // every booked service's duration, added up; judged against her
   // «إنهاء الخدمة» tap.
   const timingOfOrder = (order: OrderRow | undefined, bookedAt?: string, bookedMinutes?: number) => {
-    if (!order) return null;
+    if (!order || order.merged_into_order_id) return null;
     return serviceTimingOf(
       bookedAt ?? order.arrival_at,
-      bookedMinutes ?? order.duration_minutes,
+      // Without Rekaz rows, the order's own duration already includes them.
+      bookedMinutes === undefined
+        ? order.duration_minutes
+        : bookedMinutes + (joinedMinutes.get(order.id) ?? 0),
       progressByOrder.get(order.id)?.completed_at,
       progressByOrder.get(order.id)?.service_started_at,
     );
