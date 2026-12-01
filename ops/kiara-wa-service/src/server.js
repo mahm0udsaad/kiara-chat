@@ -314,6 +314,61 @@ async function archiveInvalidAuth() {
   }
 }
 
+/**
+ * WhatsApp refuses (405) any client reporting a WhatsApp Web version it has
+ * retired: no connection, and so no QR either. Each version lasts about two
+ * months. On 2026-12-01 the one Baileys recommends was retired and took both
+ * numbers down, so a public list is checked as well, and a refused version is
+ * skipped on the next try. If the list can't be reached, the last version
+ * known to work is still there. WA_VERSION ("2.3000.N") is tried first.
+ */
+const KNOWN_GOOD_VERSION = [2, 3000, 1056670190]; // accepted 2026-12-01
+const VERSION_LIST_URL = "https://raw.githubusercontent.com/wppconnect-team/wa-version/main/versions.json";
+const refusedVersions = new Set();
+
+function parseVersion(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-[a-z]+)?$/.exec(typeof value === "string" ? value.trim() : "");
+  return match ? match.slice(1, 4).map(Number) : null;
+}
+
+/** Newest first, without repeats, with WA_VERSION ahead of everything. */
+function versionCandidates(override, found) {
+  const newest = found.filter(Boolean).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+  const seen = new Set();
+  return [override, ...newest].filter((version) => {
+    if (!version || seen.has(version.join("."))) return false;
+    return seen.add(version.join("."));
+  });
+}
+
+/** The first version not refused yet; once all have been, start over. */
+function pickVersion(candidates, refused) {
+  const usable = candidates.find((version) => !refused.has(version.join(".")));
+  if (usable) return usable;
+  refused.clear();
+  return candidates[0];
+}
+
+async function publishedVersion() {
+  try {
+    const response = await fetch(VERSION_LIST_URL, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseVersion((await response.json()).currentVersion);
+  } catch (error) {
+    logger.warn({ err: error }, "WhatsApp version list unavailable");
+    return null;
+  }
+}
+
+async function chooseVersion() {
+  const [published, baileys] = await Promise.all([publishedVersion(), fetchLatestBaileysVersion()]);
+  const candidates = versionCandidates(
+    parseVersion(process.env.WA_VERSION),
+    [published, baileys.version, KNOWN_GOOD_VERSION],
+  );
+  return pickVersion(candidates, refusedVersions);
+}
+
 async function startSocket() {
   const currentGeneration = ++generation;
   try {
@@ -327,7 +382,8 @@ async function startSocket() {
 
   await fs.mkdir(authDir, { recursive: true });
   const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await chooseVersion();
+  logger.info({ version: version.join(".") }, "connecting as WhatsApp Web version");
   const sock = makeWASocket({
     version,
     auth: {
@@ -369,6 +425,7 @@ async function startSocket() {
         || update.lastDisconnect?.error?.statusCode
         || update.lastDisconnect?.error?.data?.statusCode;
       logger.warn({ code }, "WhatsApp connection closed");
+      if (code === 405) refusedVersions.add(version.join("."));
       socket = null;
       state = "disconnected";
       if (code === DisconnectReason.loggedOut || code === 401 || code === 403) {
