@@ -126,6 +126,11 @@ function shiftDay(day: string, amount: number) {
   return value.toISOString().slice(0, 10);
 }
 
+/** «36 كم», or a dash for a trip with no distance band. */
+function kmLabel(km: number | null | undefined) {
+  return km == null ? "—" : `${decimalFormatter.format(km)} كم`;
+}
+
 function hoursLabel(minutes: number) {
   return decimalFormatter.format(minutes / 60);
 }
@@ -209,6 +214,20 @@ function matchesTripFilter(event: OperationsEvent, filter: DriverTripFilter) {
   return true;
 }
 
+function DistanceCell({ distance }: { distance: OperationsReport["people"]["driver"][number]["distance"] }) {
+  if (!distance) return <span className="text-muted-foreground">—</span>;
+  return (
+    <>
+      {kmLabel(distance.km)}
+      {distance.unmeasuredTrips ? (
+        <span className="block text-xs text-muted-foreground">
+          {numberFormatter.format(distance.unmeasuredTrips)} بلا كيلو
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * One driver's trips over the range as a plain log: which he had, which he
  * finished, and how «وصلت للأخصائية» and «وصلت للعميلة» compared with their
@@ -286,6 +305,7 @@ function DriverTrips({ report }: { report: OperationsReport }) {
                 <TableHead>موعد العميلة</TableHead>
                 <TableHead>العميلة</TableHead>
                 <TableHead className="text-center">الحالة</TableHead>
+                <TableHead className="text-center">الكيلو</TableHead>
                 <TableHead>وصلت للأخصائية</TableHead>
                 <TableHead>وصلت للعميلة</TableHead>
               </TableRow>
@@ -312,6 +332,7 @@ function DriverTrips({ report }: { report: OperationsReport }) {
                       <Badge variant="outline">لم يكتمل</Badge>
                     )}
                   </TableCell>
+                  <TableCell className="text-center tabular-nums">{kmLabel(event.tripKm)}</TableCell>
                   <TableCell><StepCell step={event.driverSteps?.specialist} /></TableCell>
                   <TableCell><StepCell step={event.driverSteps?.client} /></TableCell>
                 </TableRow>
@@ -616,7 +637,12 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
       <Card>
         <CardHeader>
           <CardTitle>ملخص {roleLabels[role]}</CardTitle>
-          <CardDescription>الطلب متعدد الخدمات يُحسب زيارة واحدة، بينما الساعات تجمع مدة كل خدمة فعلية.</CardDescription>
+          <CardDescription>
+            الطلب متعدد الخدمات يُحسب زيارة واحدة، بينما الساعات تجمع مدة كل خدمة فعلية.
+            {role === "driver"
+              ? " الكيلومترات من كيلو الحي في الطلب: ذهاب وعودة بسائق واحد = ضعف الكيلو، وذهاب فقط أو مشوار عودة = الكيلو مرة."
+              : null}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -629,6 +655,7 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                 <TableHead className="text-center">الساعات</TableHead>
                 {role === "driver" ? (
                   <>
+                    <TableHead className="text-center">الكيلومترات</TableHead>
                     <TableHead className="text-center">تأخر عند الأخصائية</TableHead>
                     <TableHead className="text-center">تأخر عند العميلة</TableHead>
                   </>
@@ -651,6 +678,9 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                   <TableCell className="text-center tabular-nums">{hoursLabel(person.scheduledMinutes)} س</TableCell>
                   {role === "driver" ? (
                     <>
+                      <TableCell className="text-center tabular-nums">
+                        <DistanceCell distance={person.distance} />
+                      </TableCell>
                       <TableCell className="text-center"><LatenessCell summary={person.lateness?.specialist} /></TableCell>
                       <TableCell className="text-center"><LatenessCell summary={person.lateness?.client} /></TableCell>
                     </>

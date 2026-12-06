@@ -18,6 +18,7 @@ import { dayKeyFromToday } from "@/lib/calendar";
 import {
   completedWorkLabel,
   delayLabel,
+  kmLabel,
   groupOperationsVisits,
   matchesDriverTripFilter,
   reportDecimal,
@@ -234,6 +235,8 @@ export default function EmployeeReportScreen() {
   const openVisits = visits.filter((visit) => !visit.completed);
   const sumCosts = (list: typeof visits) => list.reduce((total, visit) => total + (visit.tripCost ?? 0), 0);
   const unpricedTrips = visits.length - recordedTripCosts;
+  const distance = role === "driver" ? person?.distance ?? null : null;
+  const measured = (list: typeof visits) => list.filter((visit) => visit.tripKm != null).length;
 
   return (
     <>
@@ -298,6 +301,22 @@ export default function EmployeeReportScreen() {
                 <FeeRow label="الإجمالي" count={visits.length} amount={currency.format(totalTripCosts)} tone="transparent" strong />
                 <Text style={{ ...type.caption, ...rtlText, color: colors.textSecondary }}>
                   «لم تكتمل» يعني أن السائق لم يضغط خطوة الإنهاء في التطبيق، وليس بالضرورة أن المشوار لم يتم. اضغطي على أي سطر لعرض مشاويره في السجل أدناه.
+                </Text>
+              </Card>
+            ) : null}
+
+            {distance ? (
+              <Card>
+                <Text style={{ ...type.headline, ...rtlText, color: colors.text }}>الكيلومترات</Text>
+                <FeeRow label="مكتملة" count={measured(finishedVisits)} amount={kmLabel(distance.completedKm)} tone={colors.success} />
+                <FeeRow label="لم تكتمل" count={measured(openVisits)} amount={kmLabel(distance.km - distance.completedKm)} tone={colors.warning} />
+                {distance.unmeasuredTrips ? (
+                  <FeeRow label="بلا كيلو في الطلب" count={distance.unmeasuredTrips} amount={null} tone={colors.textTertiary} />
+                ) : null}
+                <View style={{ height: 1, backgroundColor: colors.border }} />
+                <FeeRow label="الإجمالي" count={measured(visits)} amount={kmLabel(distance.km)} tone="transparent" strong />
+                <Text style={{ ...type.caption, ...rtlText, color: colors.textSecondary }}>
+                  من كيلو الحي في كل طلب: ذهاب وعودة بسائق واحد يُحسب ضعف الكيلو، وذهاب فقط أو مشوار عودة يُحسب الكيلو مرة.
                 </Text>
               </Card>
             ) : null}

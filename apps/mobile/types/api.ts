@@ -520,6 +520,19 @@ export type OperationsPerson = {
   lateness?: DriverLateness | null;
   /** A specialist's timed services against their booked length; absent from an older server. */
   serviceTiming?: SpecialistServiceTiming | null;
+  /** A driver's kilometres from the orders' distance bands; absent from an older server. */
+  distance?: DriverDistance | null;
+};
+
+/**
+ * Kilometres from the «كيلو» band on each order: twice the band when one
+ * driver does the round trip, once for a one-way or return leg.
+ */
+export type DriverDistance = {
+  km: number;
+  completedKm: number;
+  /** Legs with no band, so no kilometres. */
+  unmeasuredTrips: number;
 };
 
 /**
@@ -594,6 +607,8 @@ export type OperationsEvent = {
   completed: boolean;
   completedAt: string | null;
   tripCost: number | null;
+  /** Kilometres of this driver leg; absent from an older server. */
+  tripKm?: number | null;
   punctualityClassification: string | null;
   lateReasonCode: string | null;
   lateReasonNote: string | null;

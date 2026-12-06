@@ -36,6 +36,7 @@ export type OperationsVisit = {
   completed: boolean;
   completedAt: string | null;
   tripCost: number | null;
+  tripKm: number | null;
   sourceLabel: string;
   punctualityClassification: string | null;
   lateReasonCode: string | null;
@@ -105,6 +106,7 @@ export function groupOperationsVisits(events: OperationsEvent[]): OperationsVisi
         completed: rows.every((event) => event.completed),
         completedAt: rows.find((event) => event.completedAt)?.completedAt ?? null,
         tripCost: rows.find((event) => event.tripCost != null)?.tripCost ?? null,
+        tripKm: rows.find((event) => event.tripKm != null)?.tripKm ?? null,
         sourceLabel: rows.some((event) => event.source === "rekaz") ? "حجز ركاز" : "طلب واتساب",
         punctualityClassification: rows.find((event) => event.punctualityClassification)?.punctualityClassification ?? null,
         lateReasonCode: rows.find((event) => event.lateReasonCode)?.lateReasonCode ?? null,
@@ -126,6 +128,11 @@ export function visitsByDay(visits: OperationsVisit[]) {
     groups.set(day, bucket);
   }
   return [...groups.entries()].sort(([a], [b]) => b.localeCompare(a));
+}
+
+/** «36 كم» for a driver's distance. */
+export function kmLabel(km: number) {
+  return `${reportDecimal.format(km)} كم`;
 }
 
 /** "24 د" up to two hours, then "2.5 س": a delay is read, not calculated. */

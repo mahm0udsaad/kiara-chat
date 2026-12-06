@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { numeric, rtlText, spacing, type } from "@/constants/theme";
 import {
   driverStepVerdict,
+  kmLabel,
   REPORT_LOCALE,
   type OperationsVisit,
 } from "@/lib/operations-report";
@@ -53,6 +54,7 @@ function TripRow({ visit }: { visit: OperationsVisit }) {
           <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.brand }}>
             موعد العميلة {tripTime.format(new Date(visit.arrivalAt))}
             {visit.driverLeg === "return" ? " · مشوار عودة" : ""}
+            {visit.tripKm != null ? ` · ${kmLabel(visit.tripKm)}` : " · بلا كيلو"}
           </Text>
         </View>
         <Badge

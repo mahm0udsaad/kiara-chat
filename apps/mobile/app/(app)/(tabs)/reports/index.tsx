@@ -24,6 +24,7 @@ import { hitSize, numeric, radius, rtlText, spacing, type } from "@/constants/th
 import { addDays, dayKeyFromToday, dayKeyOf } from "@/lib/calendar";
 import {
   delayLabel,
+  kmLabel,
   REPORT_LOCALE,
   reportDecimal,
   reportInteger,
@@ -375,6 +376,7 @@ export default function ReportsScreen() {
                           <Text selectable style={{ ...type.bodyStrong, ...rtlText, color: colors.text }}>{person.name}</Text>
                           <Text selectable style={{ ...type.footnote, ...numeric, ...rtlText, color: colors.textSecondary }}>
                             {reportInteger.format(person.assignedCount)} مسند · {reportInteger.format(person.completedCount)} مكتمل · {reportDecimal.format(person.scheduledMinutes / 60)} ساعة
+                            {person.distance ? ` · ${kmLabel(person.distance.km)}` : ""}
                           </Text>
                           {person.lateness?.trips ? (
                             <Text

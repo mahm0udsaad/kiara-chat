@@ -22,6 +22,7 @@ import { pageRowsByDay } from "@/lib/paged-rows";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
 import { isLateClassification } from "@/lib/punctuality-core";
+import { districtKm, legKm, summarizeDriverDistance, type DriverDistance } from "@/lib/trip-distance";
 import type { RekazReservation } from "@/lib/reservations";
 
 export const OPERATIONS_TIME_ZONE = "Asia/Riyadh";
@@ -42,6 +43,8 @@ export type OperationsPerson = {
   lateness: DriverLateness | null;
   /** A specialist's timed services against their booked length; null for drivers. */
   serviceTiming: SpecialistServiceTiming | null;
+  /** Kilometres from the orders' distance bands; null for specialists. */
+  distance: DriverDistance | null;
 };
 
 export type OperationsEvent = {
@@ -62,6 +65,12 @@ export type OperationsEvent = {
   completedAt: string | null;
   /** Manually recorded driver trip fee for the operational order. */
   tripCost: number | null;
+  /**
+   * Kilometres of this driver leg, from the order's distance band: twice the
+   * band when one driver does the round trip. Null without a band, and on
+   * specialists' events.
+   */
+  tripKm: number | null;
   punctualityClassification: string | null;
   lateReasonCode: string | null;
   lateReasonNote: string | null;
@@ -135,6 +144,7 @@ type OrderRow = {
   merged_into_order_id?: string | null;
   price: number | null;
   return_price: number | null;
+  district_id: string | null;
 };
 type ProgressRow = {
   order_id: string;
@@ -257,6 +267,7 @@ function buildPeople(
       completedMinutes: 0,
       lateness: null,
       serviceTiming: null,
+      distance: null,
     };
   });
   for (const name of extraNames) {
@@ -275,6 +286,7 @@ function buildPeople(
       completedMinutes: 0,
       lateness: null,
       serviceTiming: null,
+      distance: null,
     });
   }
   return { people, idByName };
@@ -347,6 +359,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
     specialistsResult,
     driversResult,
     punctualitySettingsResult,
+    districtsResult,
   ] =
     await Promise.all([
       settle(pageRowsByDay(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
@@ -364,7 +377,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       settle(pageRowsByDay(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
         admin
           .from("driver_orders")
-          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price")
+          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price, district_id")
           .eq("restaurant_id", KIARA_RESTAURANT_ID)
           .gte("arrival_at", sliceStart)
           .lt("arrival_at", sliceEnd)
@@ -384,6 +397,11 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         .select("grace_minutes")
         .eq("restaurant_id", KIARA_RESTAURANT_ID)
         .maybeSingle(),
+      // Archived bands too: an order keeps the band it was priced with.
+      admin
+        .from("districts")
+        .select("id, name")
+        .eq("restaurant_id", KIARA_RESTAURANT_ID),
     ]);
 
   // Only the range's orders, a chunk of ids at a time to keep URLs short.
@@ -423,7 +441,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         .in("order_id", ids)),
   ]);
 
-  for (const result of [reservationsResult, ordersResult, progressResult, checkpointsResult, specialistsResult, driversResult]) {
+  for (const result of [reservationsResult, ordersResult, progressResult, checkpointsResult, specialistsResult, driversResult, districtsResult]) {
     if (result.error) throw new Error(result.error.message);
   }
 
@@ -432,6 +450,11 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
   const progress = (progressResult.data ?? []) as unknown as ProgressRow[];
   const specialists = (specialistsResult.data ?? []) as unknown as RosterRow[];
   const drivers = (driversResult.data ?? []) as unknown as RosterRow[];
+  const bandKmByDistrict = new Map(
+    ((districtsResult.data ?? []) as { id: string; name: string }[]).map((row) => [row.id, districtKm(row.name)]),
+  );
+  const bandKmOf = (order: OrderRow) =>
+    order.district_id ? bandKmByDistrict.get(order.district_id) ?? null : null;
   const rangeOrderIds = new Set(orders.map((order) => order.id));
   const punctualityRows = ((punctualityResult.data ?? []) as unknown as {
     order_id: string; classification: string; late_reason_code: string | null; late_reason_note: string | null;
@@ -604,6 +627,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         completed,
         completedAt,
         tripCost: linkedOrder?.price == null ? null : Number(linkedOrder.price),
+        tripKm: null,
         ...punctualityFields(linkedOrder?.id ?? null),
         driverLeg: null,
         driverSteps: null,
@@ -633,6 +657,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         completed: Boolean(completedAt),
         completedAt,
         tripCost: order.price == null ? null : Number(order.price),
+        tripKm: null,
         ...punctualityFields(order.id),
         driverLeg: null,
         driverSteps: null,
@@ -696,6 +721,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         completed: Boolean(outboundCompletedAt),
         completedAt: outboundCompletedAt,
         tripCost: order.price == null ? null : Number(order.price),
+        tripKm: legKm(bandKmOf(order), order.trip_type, "outbound"),
         driverLeg: "outbound",
         serviceTiming: null,
         // Judged against the time the driver was sent, and only once he was
@@ -724,6 +750,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         completed: Boolean(returnCompletedAt),
         completedAt: returnCompletedAt,
         tripCost: order.return_price == null ? null : Number(order.return_price),
+        tripKm: legKm(bandKmOf(order), order.trip_type, "return"),
         driverLeg: "return",
         driverSteps: null,
         serviceTiming: null,
@@ -738,6 +765,9 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       driverEvents.flatMap((event) =>
         event.driverSteps && event.personIds.includes(person.id) ? [event.driverSteps] : [],
       ),
+    );
+    person.distance = summarizeDriverDistance(
+      driverEvents.filter((event) => event.personIds.includes(person.id)),
     );
   }
   for (const person of specialistPeople.people) {
