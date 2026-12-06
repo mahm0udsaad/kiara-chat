@@ -14,21 +14,13 @@ import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import { WhatsAppIcon } from "@/components/icons/whatsapp";
 import type { TeamReport, AgentReport, LabelCount } from "@/lib/analytics";
-import type { LabelColor } from "@/lib/types";
+import { LABEL_CHIP_CLASSES } from "@/lib/label-colors";
 import type { OperationsReport } from "@/lib/operations-report";
 import { OperationsReportClient } from "@/components/operations-report-client";
+import { DailySummaryCard } from "@/components/daily-summary-card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-const LABEL_CLASSES: Record<LabelColor, string> = {
-  slate: "bg-slate-100 text-slate-700 border-slate-300",
-  red: "bg-red-100 text-red-700 border-red-300",
-  amber: "bg-amber-100 text-amber-700 border-amber-300",
-  emerald: "bg-emerald-100 text-emerald-700 border-emerald-300",
-  blue: "bg-blue-100 text-blue-700 border-blue-300",
-  indigo: "bg-indigo-100 text-indigo-700 border-indigo-300",
-  fuchsia: "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-300",
-  rose: "bg-rose-100 text-rose-700 border-rose-300",
-};
+const LABEL_CLASSES = LABEL_CHIP_CLASSES;
 
 function Stat({
   icon,
@@ -198,6 +190,8 @@ export function ReportsClient({ report, operationsReport }: { report: TeamReport
           <OperationsReportClient initialReport={operationsReport} />
         </TabsContent>
         <TabsContent value="customer-service" className="max-w-4xl">
+
+      <DailySummaryCard />
 
       <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         <Stat

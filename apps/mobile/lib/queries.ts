@@ -22,6 +22,7 @@ import {
 import { fieldNotificationDeviceId } from "@/lib/notifications";
 import type {
   BootstrapResponse,
+  SavedDailySummary,
   BookingReceipt,
   CallPermission,
   CatalogItem,
@@ -110,6 +111,7 @@ export const queryKeys = {
   customerServiceReport: (from: string, to: string, startTime: string, endTime: string) =>
     ["customer-service-report", from, to, startTime, endTime] as const,
   agentAnalysisReports: (personId: string) => ["agent-analysis-reports", personId] as const,
+  dailySummary: (day: string) => ["daily-summary", day] as const,
   senders: ["whatsapp-senders"] as const,
   conversationSender: (id: string) => ["conversation-sender", id] as const,
   customerServiceEmployeeActivities: (
@@ -873,6 +875,35 @@ export function useAnalyzeCustomerServiceAgent(
         }));
       }
       void queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+/** The latest saved AI summary of a day's chats, or null before the first run. */
+export function useDailySummary(day: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.dailySummary(day),
+    queryFn: () =>
+      apiRequest<{ day: string; saved: SavedDailySummary | null }>(
+        `/reports/daily-summary?day=${encodeURIComponent(day)}`,
+      ),
+    enabled: enabled && Boolean(day),
+    staleTime: 60_000,
+  });
+}
+
+export function useGenerateDailySummary(day: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ day: string; saved: SavedDailySummary }>("/reports/daily-summary", {
+        method: "POST",
+        body: JSON.stringify({ day }),
+        // Reads up to 80 chats; the server allows 120 s.
+        timeoutMs: AI_TIMEOUT_MS * 2.5,
+      }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.dailySummary(day), data);
     },
   });
 }

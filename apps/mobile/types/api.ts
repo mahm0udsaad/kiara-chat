@@ -962,6 +962,49 @@ export type ConversationSenderState = {
   fieldTeam: boolean;
 };
 
+/** A chat the daily summary points at; opens in the inbox. */
+export type DailySummaryChat = { conversationId: string; customerName: string | null };
+
+/** The AI read of one day's chats (server: src/lib/daily-chat-summary.ts). */
+export type DailyChatSummary = {
+  day: string;
+  coveredUntil: string;
+  headline: string;
+  overview: string;
+  sentiment: "positive" | "mixed" | "negative";
+  topics: { title: string; summary: string; chats: DailySummaryChat[] }[];
+  labels: {
+    id: string;
+    name: string;
+    color: LabelColor;
+    count: number;
+    addedToday: number;
+    summary: string;
+    chats: DailySummaryChat[];
+  }[];
+  unlabelled: { count: number; summary: string };
+  attention: {
+    severity: "high" | "medium" | "low";
+    reason: string;
+    suggestedAction: string;
+    chat: DailySummaryChat;
+  }[];
+  opportunities: { note: string; chat: DailySummaryChat }[];
+  teamNote: string;
+  facts: {
+    chats: number;
+    newCustomers: number;
+    customerMessages: number;
+    staffReplies: number;
+    automatedReplies: number;
+    waitingNow: (DailySummaryChat & { waitingSince: string })[];
+    chatsRead: number;
+  };
+  aiUnavailable?: boolean;
+};
+
+export type SavedDailySummary = { id: string | null; createdAt: string; summary: DailyChatSummary };
+
 /** One saved run of the AI review, with the period it covered. */
 export type SavedAgentReport = {
   id: string;

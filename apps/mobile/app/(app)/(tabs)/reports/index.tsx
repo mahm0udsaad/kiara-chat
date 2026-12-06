@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 
 import { PrimaryButton } from "@/components/primary-button";
 import { CustomerServiceTeam } from "@/components/reports/customer-service-team";
+import { DailySummaryCard } from "@/components/reports/daily-summary-card";
 import { OrdersSummary } from "@/components/reports/orders-summary";
 import {
   ReportMetricCard,
@@ -260,6 +261,8 @@ export default function ReportsScreen() {
           تعذّر تحديث التقرير — المعروض آخر نسخة محفوظة. اسحبي للأسفل للمحاولة مجدداً.
         </Text>
       ) : null}
+
+      {role === "customer-service" ? <DailySummaryCard /> : null}
 
       {role === "customer-service" && customerServiceReport.data ? (
         <CustomerServiceTeam report={customerServiceReport.data} />
