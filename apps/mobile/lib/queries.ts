@@ -111,7 +111,7 @@ export const queryKeys = {
   customerServiceReport: (from: string, to: string, startTime: string, endTime: string) =>
     ["customer-service-report", from, to, startTime, endTime] as const,
   agentAnalysisReports: (personId: string) => ["agent-analysis-reports", personId] as const,
-  dailySummary: (day: string) => ["daily-summary", day] as const,
+  dailySummaries: ["daily-summaries"] as const,
   senders: ["whatsapp-senders"] as const,
   conversationSender: (id: string) => ["conversation-sender", id] as const,
   customerServiceEmployeeActivities: (
@@ -879,19 +879,18 @@ export function useAnalyzeCustomerServiceAgent(
   });
 }
 
-/** The latest saved AI summary of a day's chats, or null before the first run. */
-export function useDailySummary(day: string, enabled = true) {
+/** Saved AI summaries of the day's chats, newest first, across days. */
+export function useDailySummaries(enabled = true) {
   return useQuery({
-    queryKey: queryKeys.dailySummary(day),
+    queryKey: queryKeys.dailySummaries,
     queryFn: () =>
-      apiRequest<{ day: string; saved: SavedDailySummary | null }>(
-        `/reports/daily-summary?day=${encodeURIComponent(day)}`,
-      ),
-    enabled: enabled && Boolean(day),
+      apiRequest<{ saved: SavedDailySummary | null; history?: SavedDailySummary[] }>("/reports/daily-summary"),
+    enabled,
     staleTime: 60_000,
   });
 }
 
+/** The analyze button: a new run is added on top; earlier runs stay. */
 export function useGenerateDailySummary(day: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -902,8 +901,14 @@ export function useGenerateDailySummary(day: string) {
         // Reads up to 80 chats; the server allows 120 s.
         timeoutMs: AI_TIMEOUT_MS * 2.5,
       }),
-    onSuccess: (data) => {
-      queryClient.setQueryData(queryKeys.dailySummary(day), data);
+    onSuccess: ({ saved }) => {
+      queryClient.setQueryData<{ saved: SavedDailySummary | null; history?: SavedDailySummary[] }>(
+        queryKeys.dailySummaries,
+        (current) => ({
+          saved,
+          history: [saved, ...(current?.history ?? []).filter((item) => !saved.id || item.id !== saved.id)],
+        }),
+      );
     },
   });
 }

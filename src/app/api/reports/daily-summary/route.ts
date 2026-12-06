@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import {
   DailySummaryInputError,
-  latestDailySummary,
+  recentDailySummaries,
   saveDailySummary,
   summarizeDailyChats,
   validateSummaryDay,
@@ -20,13 +20,17 @@ async function ownerOnly() {
   return { session };
 }
 
-/** GET ?day=YYYY-MM-DD — the latest saved summary of that day (today by default). */
+/**
+ * GET — saved summaries, newest first. `saved` is the newest of them, kept
+ * for app bundles from before the history list.
+ */
 export async function GET(request: Request) {
   const auth = await ownerOnly();
   if (auth.response) return auth.response;
   try {
     const day = validateSummaryDay(new URL(request.url).searchParams.get("day"));
-    return NextResponse.json({ day, saved: await latestDailySummary(day) }, { headers: NO_STORE });
+    const history = await recentDailySummaries();
+    return NextResponse.json({ day, saved: history[0] ?? null, history }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof DailySummaryInputError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -36,7 +40,7 @@ export async function GET(request: Request) {
   }
 }
 
-/** POST { day } — read the day's chats again and save a fresh summary. */
+/** POST { day } — the button: read the day's chats and save a new summary beside the earlier ones. */
 export async function POST(request: Request) {
   const auth = await ownerOnly();
   if (auth.response) return auth.response;

@@ -1,6 +1,6 @@
 import {
   DailySummaryInputError,
-  latestDailySummary,
+  recentDailySummaries,
   saveDailySummary,
   summarizeDailyChats,
   validateSummaryDay,
@@ -9,7 +9,10 @@ import { authorizeMobileRequest, mobileData, mobileError, mobileServerError } fr
 
 export const maxDuration = 120;
 
-/** GET ?day=YYYY-MM-DD — the latest saved summary of that day (today by default). */
+/**
+ * GET — saved summaries, newest first. `saved` is the newest of them, kept
+ * for app bundles from before the history list.
+ */
 export async function GET(request: Request) {
   const auth = await authorizeMobileRequest(request);
   if (auth.response) return auth.response;
@@ -18,14 +21,15 @@ export async function GET(request: Request) {
   }
   try {
     const day = validateSummaryDay(new URL(request.url).searchParams.get("day"));
-    return mobileData({ day, saved: await latestDailySummary(day) });
+    const history = await recentDailySummaries();
+    return mobileData({ day, saved: history[0] ?? null, history });
   } catch (error) {
     if (error instanceof DailySummaryInputError) return mobileError(400, "INVALID_DAY", error.message);
     return mobileServerError(error, "DAILY_SUMMARY_LOAD_FAILED", "تعذّر تحميل ملخص اليوم");
   }
 }
 
-/** POST { day } — read the day's chats again and save a fresh summary. */
+/** POST { day } — the button: read the day's chats and save a new summary beside the earlier ones. */
 export async function POST(request: Request) {
   const auth = await authorizeMobileRequest(request);
   if (auth.response) return auth.response;

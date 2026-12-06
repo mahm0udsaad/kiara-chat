@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 
 import { labelColor } from "@/components/conversation-actions-button";
@@ -10,11 +10,14 @@ import { numeric, radius, rtlText, spacing, type } from "@/constants/theme";
 import { dayKeyFromToday } from "@/lib/calendar";
 import { relativeTimeLabel } from "@/lib/format";
 import { REPORT_LOCALE, reportInteger } from "@/lib/operations-report";
-import { useDailySummary, useGenerateDailySummary } from "@/lib/queries";
+import { useDailySummaries, useGenerateDailySummary } from "@/lib/queries";
 import { useTheme } from "@/providers/theme-provider";
-import type { DailySummaryChat } from "@/types/api";
+import type { DailySummaryChat, SavedDailySummary } from "@/types/api";
 
 const timeLabel = new Intl.DateTimeFormat(REPORT_LOCALE, { timeZone: "Asia/Riyadh", hour: "numeric", minute: "2-digit" });
+const dayLabel = new Intl.DateTimeFormat(REPORT_LOCALE, { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long" });
+const formatDay = (day: string) => dayLabel.format(new Date(`${day}T12:00:00+03:00`));
+const keyOf = (item: SavedDailySummary) => item.id ?? item.createdAt;
 
 /** A customer's name as a tappable chip that opens her chat. */
 function ChatChips({ chats, max = 5 }: { chats: DailySummaryChat[]; max?: number }) {
@@ -55,24 +58,21 @@ function Block({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The AI read of today's chats and their labels. Opens on the latest saved
- * summary; the first visit of the day writes one without being asked.
+ * The AI read of the day's chats and their labels. Only the button writes
+ * one; every run is kept, the newest opens, and earlier runs are listed.
  */
 export function DailySummaryCard() {
   const { colors } = useTheme();
   const day = dayKeyFromToday(0);
-  const query = useDailySummary(day);
+  const query = useDailySummaries();
   const generate = useGenerateDailySummary(day);
-  const autoRan = useRef<string | null>(null);
+  const { isPending } = generate;
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
-  const saved = query.data?.saved ?? null;
-  const { mutate, isPending } = generate;
-  useEffect(() => {
-    if (query.isSuccess && !query.data?.saved && autoRan.current !== day && !isPending) {
-      autoRan.current = day;
-      mutate();
-    }
-  }, [day, query.isSuccess, query.data, isPending, mutate]);
+  const history = query.data?.history ?? (query.data?.saved ? [query.data.saved] : []);
+  const saved = history.find((item) => keyOf(item) === selectedKey) ?? history[0] ?? null;
+  const earlier = history.filter((item) => item !== saved);
 
   const summary = saved?.summary ?? null;
   const severity = {
@@ -84,21 +84,24 @@ export function DailySummaryCard() {
 
   return (
     <ReportGroup
-      title="ملخص محادثات اليوم"
+      title="تحليل المحادثات بالذكاء الاصطناعي"
       description={
         saved
-          ? `بالذكاء الاصطناعي · حتى ${timeLabel.format(new Date(saved.summary.coveredUntil))} · كُتب ${relativeTimeLabel(saved.createdAt)}`
-          : "بالذكاء الاصطناعي: يقرأ محادثات اليوم وتصنيفاتها ويخبرك بما يحدث."
+          ? `${formatDay(saved.summary.day)} · حتى ${timeLabel.format(new Date(saved.summary.coveredUntil))} · حُلّل ${relativeTimeLabel(saved.createdAt)}`
+          : "يقرأ محادثات اليوم وتصنيفاتها ويخبرك بما يحدث. اضغطي الزر للتحليل."
       }
       accessory={<IconSymbol name="sparkles" size={18} color={colors.brand} />}
       footer={
         <PrimaryButton
-          testID="daily-summary-refresh"
-          label={saved ? "تحديث الملخص" : "لخّصي محادثات اليوم"}
+          testID="daily-summary-analyze"
+          label="حلّلي محادثات اليوم"
+          icon="sparkles"
           loading={isPending}
-          loadingLabel="جارٍ قراءة المحادثات…"
-          variant="tinted"
-          onPress={() => generate.mutate()}
+          loadingLabel="جارٍ التحليل…"
+          onPress={() => {
+            setSelectedKey(null);
+            generate.mutate();
+          }}
         />
       }
     >
@@ -109,13 +112,13 @@ export function DailySummaryCard() {
       ) : null}
       {isPending ? (
         <Block>
-          <Text style={text(type.footnote, colors.brand)}>جارٍ قراءة محادثات اليوم… قد يستغرق ذلك حتى دقيقة.</Text>
+          <Text style={text(type.footnote, colors.brand)}>جارٍ قراءة محادثات اليوم… قد يستغرق ذلك حتى دقيقة. يبقى التحليل السابق محفوظًا.</Text>
         </Block>
       ) : null}
       {generate.isError || query.isError ? (
         <Block>
           <Text style={text(type.footnote, colors.danger)}>
-            {(generate.error ?? query.error)?.message || "تعذّر تحميل الملخص"}
+            {(generate.error ?? query.error)?.message || "تعذّر التحليل"}
           </Text>
         </Block>
       ) : null}
@@ -125,7 +128,7 @@ export function DailySummaryCard() {
           {summary.aiUnavailable ? (
             <Block>
               <Text style={text(type.footnote, colors.warning)}>
-                لم يكتمل تحليل الذكاء الاصطناعي هذه المرة؛ الأرقام صحيحة. جرّبي التحديث بعد قليل.
+                لم يكتمل تحليل الذكاء الاصطناعي هذه المرة؛ الأرقام صحيحة. أعيدي التحليل بعد قليل.
               </Text>
             </Block>
           ) : null}
@@ -249,6 +252,56 @@ export function DailySummaryCard() {
               </Block>
             </>
           ) : null}
+        </>
+      ) : null}
+
+      {!query.isLoading && !isPending && !history.length && !query.isError ? (
+        <Block>
+          <Text style={text(type.footnote, colors.textSecondary)}>لا توجد تحليلات بعد.</Text>
+        </Block>
+      ) : null}
+
+      {earlier.length ? (
+        <>
+          <RowDivider />
+          <Pressable
+            testID="daily-summary-history"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showHistory }}
+            onPress={() => setShowHistory((value) => !value)}
+            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+          >
+            <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: "row-reverse", alignItems: "center", gap: spacing.sm }}>
+              <Text style={{ ...text(type.subheadStrong), ...numeric, flex: 1 }}>
+                التحليلات السابقة ({reportInteger.format(earlier.length)})
+              </Text>
+              <IconSymbol name={showHistory ? "chevron.up" : "chevron.down"} size={15} color={colors.textTertiary} />
+            </View>
+          </Pressable>
+          {showHistory
+            ? earlier.map((item) => (
+                <Pressable
+                  key={keyOf(item)}
+                  accessibilityRole="button"
+                  accessibilityHint="يعرض هذا التحليل"
+                  onPress={() => {
+                    setSelectedKey(keyOf(item));
+                    setShowHistory(false);
+                  }}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+                >
+                  <Block>
+                    <Text style={{ ...text(type.caption, colors.textSecondary), ...numeric }}>
+                      {formatDay(item.summary.day)} · حتى {timeLabel.format(new Date(item.summary.coveredUntil))} ·{" "}
+                      {reportInteger.format(item.summary.facts.chats)} محادثة
+                    </Text>
+                    <Text numberOfLines={2} style={text(type.footnote)}>
+                      {item.summary.headline || "تحليل بلا نص (الأرقام فقط)"}
+                    </Text>
+                  </Block>
+                </Pressable>
+              ))
+            : null}
         </>
       ) : null}
     </ReportGroup>

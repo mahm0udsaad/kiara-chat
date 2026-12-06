@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, Clock, MessageSquare, RefreshCw, Sparkles, Tag, TrendingUp, UserPlus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, ChevronDown, Clock, History, MessageSquare, RefreshCw, Sparkles, Tag, TrendingUp, UserPlus } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
@@ -14,6 +14,9 @@ const todayInRiyadh = () =>
   );
 
 const timeLabel = new Intl.DateTimeFormat("ar", { timeZone: "Asia/Riyadh", hour: "numeric", minute: "2-digit" });
+const dayLabel = new Intl.DateTimeFormat("ar", { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long" });
+const formatDay = (day: string) => dayLabel.format(new Date(`${day}T12:00:00+03:00`));
+const keyOf = (item: SavedDailySummary) => item.id ?? item.createdAt;
 
 const SENTIMENT = {
   positive: { label: "مزاج العميلات إيجابي", className: "bg-emerald-100 text-emerald-700" },
@@ -82,62 +85,54 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export function DailySummaryCard() {
   const today = todayInRiyadh();
   const [day, setDay] = useState(today);
-  const [saved, setSaved] = useState<SavedDailySummary | null>(null);
+  const [history, setHistory] = useState<SavedDailySummary[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
-  const autoRan = useRef(new Set<string>());
+  const [showHistory, setShowHistory] = useState(false);
 
-  const generate = useCallback(async (target: string) => {
+  // Only the button writes a summary; every run is kept beside the earlier ones.
+  const analyze = async () => {
     setGenerating(true);
     setError(null);
     try {
       const response = await fetch("/api/reports/daily-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ day: target }),
+        body: JSON.stringify({ day }),
       });
       const json = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(json.error || "تعذّر تلخيص المحادثات");
-      setSaved(json.saved ?? null);
+      if (!response.ok) throw new Error(json.error || "تعذّر تحليل المحادثات");
+      const run = json.saved as SavedDailySummary;
+      setHistory((current) => [run, ...current.filter((item) => !run.id || item.id !== run.id)]);
+      setSelectedKey(keyOf(run));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذّر تلخيص المحادثات");
+      setError(cause instanceof Error ? cause.message : "تعذّر تحليل المحادثات");
     } finally {
       setGenerating(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/reports/daily-summary?day=${day}`, { cache: "no-store" })
+    fetch("/api/reports/daily-summary", { cache: "no-store" })
       .then(async (response) => {
         const json = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(json.error || "تعذّر تحميل ملخص اليوم");
-        if (cancelled) return;
-        setSaved(json.saved ?? null);
-        // First visit of the day: write one without making her ask.
-        if (!json.saved && day === today && !autoRan.current.has(day)) {
-          autoRan.current.add(day);
-          void generate(day);
-        }
+        if (!response.ok) throw new Error(json.error || "تعذّر تحميل التحليلات السابقة");
+        if (!cancelled) setHistory((json.history ?? []) as SavedDailySummary[]);
       })
       .catch((cause) => !cancelled && setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [day, today, generate]);
+  }, []);
 
-  const changeDay = (next: string) => {
-    if (!next || next === day) return;
-    setLoading(true);
-    setError(null);
-    setSaved(null);
-    setDay(next);
-  };
-
+  const saved = history.find((item) => keyOf(item) === selectedKey) ?? history[0] ?? null;
   const summary = saved?.summary ?? null;
+  const earlier = history.filter((item) => item !== saved);
   const busy = loading || generating;
 
   return (
@@ -156,7 +151,7 @@ export function DailySummaryCard() {
             <span className="block font-semibold">ملخص المحادثات بالذكاء الاصطناعي</span>
             <span className="block truncate text-xs text-muted-foreground">
               {saved
-                ? `يشمل الرسائل حتى ${timeLabel.format(new Date(saved.summary.coveredUntil))} · كُتب ${formatRelativeTime(saved.createdAt)}`
+                ? `${formatDay(saved.summary.day)} · حتى ${timeLabel.format(new Date(saved.summary.coveredUntil))} · حُلّل ${formatRelativeTime(saved.createdAt)}`
                 : "يقرأ محادثات اليوم وتصنيفاتها ويخبرك بما يحدث"}
             </span>
           </span>
@@ -170,18 +165,22 @@ export function DailySummaryCard() {
           type="date"
           value={day}
           max={today}
-          onChange={(event) => changeDay(event.target.value)}
-          aria-label="يوم الملخص"
+          onChange={(event) => event.target.value && setDay(event.target.value)}
+          aria-label="اليوم المراد تحليله"
           className="h-9 rounded-lg border bg-[var(--surface)] px-2 text-sm"
         />
         <button
           type="button"
-          onClick={() => void generate(day)}
-          disabled={busy}
+          onClick={() => void analyze()}
+          disabled={generating}
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--brand)] px-3 text-sm font-medium text-white disabled:opacity-60"
         >
-          <RefreshCw size={14} aria-hidden="true" className={cn(generating && "animate-spin")} />
-          {saved ? "تحديث" : "لخّصي"}
+          {generating ? (
+            <RefreshCw size={14} aria-hidden="true" className="animate-spin" />
+          ) : (
+            <Sparkles size={14} aria-hidden="true" />
+          )}
+          {generating ? "جارٍ التحليل…" : day === today ? "حلّلي محادثات اليوم" : "حلّلي هذا اليوم"}
         </button>
       </div>
 
@@ -189,20 +188,20 @@ export function DailySummaryCard() {
         <div className="space-y-3 px-4 pb-4">
           {generating ? (
             <p className="rounded-xl bg-[var(--brand-soft)] p-3 text-sm text-[var(--brand)]">
-              جارٍ قراءة محادثات اليوم وتصنيفاتها… قد يستغرق ذلك حتى دقيقة.
+              جارٍ قراءة المحادثات وتصنيفاتها… قد يستغرق ذلك حتى دقيقة. يبقى التحليل السابق محفوظًا.
             </p>
           ) : null}
           {loading && !generating ? <p className="text-sm text-muted-foreground">جارٍ التحميل…</p> : null}
           {error ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p> : null}
           {!busy && !error && !summary ? (
-            <p className="text-sm text-muted-foreground">لا يوجد ملخص لهذا اليوم بعد. اضغطي «لخّصي».</p>
+            <p className="text-sm text-muted-foreground">لا توجد تحليلات بعد. اضغطي «حلّلي محادثات اليوم».</p>
           ) : null}
 
           {summary ? (
             <>
               {summary.aiUnavailable ? (
                 <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-                  لم يكتمل تحليل الذكاء الاصطناعي هذه المرة؛ الأرقام أدناه صحيحة. جرّبي «تحديث» بعد قليل.
+                  لم يكتمل تحليل الذكاء الاصطناعي هذه المرة؛ الأرقام أدناه صحيحة. أعيدي التحليل بعد قليل.
                 </p>
               ) : null}
 
@@ -353,6 +352,46 @@ export function DailySummaryCard() {
                 </p>
               ) : null}
             </>
+          ) : null}
+
+          {earlier.length ? (
+            <section className="border-t pt-3">
+              <button
+                type="button"
+                onClick={() => setShowHistory((value) => !value)}
+                aria-expanded={showHistory}
+                className="flex w-full items-center gap-1.5 text-right text-sm font-medium"
+              >
+                <History size={14} aria-hidden="true" />
+                <span className="flex-1">التحليلات السابقة ({earlier.length.toLocaleString("ar")})</span>
+                <ChevronDown
+                  size={16}
+                  aria-hidden="true"
+                  className={cn("text-muted-foreground transition-transform", showHistory && "rotate-180")}
+                />
+              </button>
+              {showHistory ? (
+                <ul className="mt-2 divide-y rounded-xl border">
+                  {earlier.map((item) => (
+                    <li key={keyOf(item)}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedKey(keyOf(item))}
+                        className="w-full p-3 text-right hover:bg-[var(--brand-soft)]"
+                      >
+                        <span className="block text-xs text-muted-foreground">
+                          {formatDay(item.summary.day)} · حتى {timeLabel.format(new Date(item.summary.coveredUntil))} ·{" "}
+                          {item.summary.facts.chats.toLocaleString("ar")} محادثة
+                        </span>
+                        <span className="mt-0.5 block truncate text-sm">
+                          {item.summary.headline || "تحليل بلا نص (الأرقام فقط)"}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
           ) : null}
         </div>
       ) : null}

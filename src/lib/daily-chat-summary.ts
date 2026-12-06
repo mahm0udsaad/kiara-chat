@@ -566,25 +566,26 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
 }
 
 // ---------------------------------------------------------------------------
-// Saved summaries: the latest one for a day opens with the page; a new run
-// replaces it on screen. A failed save never costs the owner the summary.
+// Saved summaries. A summary is only written when the owner presses the
+// button; every run is kept, and the screens open on the newest with the
+// earlier ones listed under it. A failed save never costs her the summary.
 
 export type SavedDailySummary = { id: string | null; createdAt: string; summary: DailyChatSummary };
 
-export async function latestDailySummary(day: string): Promise<SavedDailySummary | null> {
+/** Saved runs, newest first, across days: the history the owner scrolls back through. */
+export async function recentDailySummaries(limit = 20): Promise<SavedDailySummary[]> {
   const { data, error } = await getAdminSupabaseClient()
     .from("daily_chat_summaries")
     .select("id, created_at, report")
     .eq("restaurant_id", KIARA_RESTAURANT_ID)
-    .eq("day", day)
     .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  // Thrown, not swallowed: an empty answer makes the screens write a new
-  // summary, and a missing table would turn every visit into a model call.
+    .limit(limit);
   if (error) throw new Error(error.message);
-  if (!data) return null;
-  return { id: data.id as string, createdAt: data.created_at as string, summary: data.report as DailyChatSummary };
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    createdAt: row.created_at as string,
+    summary: row.report as DailyChatSummary,
+  }));
 }
 
 export async function saveDailySummary(
