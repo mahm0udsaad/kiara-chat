@@ -83,7 +83,7 @@ function rekazFailure(error: unknown, fallbackCode: string, fallbackMessage: str
         ? "لم يتم ربط حساب ركاز بعد — تحتاج الإدارة إلى إدخال بيانات الدخول"
         : error.reason === "unreachable"
           ? "تعذّر الوصول إلى منصة ركاز"
-          : "انتهت صلاحية جلسة ركاز — تحتاج الإدارة إلى إعادة ربط الحساب",
+          : "رفض ركاز بيانات دخول الصالون المحفوظة — تحتاج الإدارة إلى تحديث كلمة مرور ركاز",
     );
   }
   return mobileError(502, fallbackCode, fallbackMessage);

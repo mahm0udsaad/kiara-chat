@@ -28,7 +28,7 @@ function rekazAuthMessage(error: RekazAuthError): string {
     return "لم يتم ربط حساب ركاز بعد — أضيفي بيانات الدخول في إعدادات الخادم";
   }
   if (error.reason === "unreachable") return "تعذّر الوصول إلى منصة ركاز";
-  return "انتهت صلاحية جلسة ركاز — أعيدي ربط الحساب";
+  return "رفض ركاز بيانات دخول الصالون المحفوظة — تحتاج الإدارة إلى تحديث كلمة مرور ركاز";
 }
 
 export async function GET() {

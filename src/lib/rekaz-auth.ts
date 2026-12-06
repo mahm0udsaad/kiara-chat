@@ -279,7 +279,11 @@ async function cookieLogin(
   const payload = (await response.json().catch(() => ({}))) as AbpLoginResult;
   const cookie = identityCookie(response);
 
-  if (!response.ok || !cookie) {
+  // ABP answers a wrong password with HTTP 200, `result: 2`, and still sets
+  // `__tenant`/culture/sticky cookies. Without checking `result` those were
+  // cached for six hours as if they were a login, and every read then failed
+  // with a 401 that looked like an expired session (2026-12-06).
+  if (!response.ok || !cookie || payload.result !== 1) {
     throw new RekazAuthError(
       "Rekaz rejected the salon credentials",
       "rejected",
