@@ -3,10 +3,12 @@
 import { Settings } from "lucide-react";
 import { BotSettingsCard } from "@/components/bot-settings-card";
 import { CatalogManager } from "@/components/catalog-manager";
+import { RekazConnectCard } from "@/components/rekaz-connect-card";
 import { SavedRepliesManager } from "@/components/saved-replies-manager";
 import { WelcomeMessageCard } from "@/components/welcome-message-card";
 import type { BotSettings } from "@/lib/bot-schedule";
 import type { CatalogItem } from "@/lib/catalog";
+import type { RekazConnectionStatus } from "@/lib/rekaz-connection";
 import type { SavedReply } from "@/lib/saved-replies";
 import type { WelcomeSettings } from "@/lib/welcome-message";
 export function SettingsClient({
@@ -15,12 +17,14 @@ export function SettingsClient({
   welcomeQuietDays,
   savedReplies,
   catalog,
+  rekaz,
 }: {
   bot: BotSettings;
   welcome: WelcomeSettings;
   welcomeQuietDays: number;
   savedReplies: SavedReply[];
   catalog: CatalogItem[];
+  rekaz: RekazConnectionStatus | null;
 }) {
   return (
     <div className="mx-auto max-w-lg px-4 py-6" dir="rtl">
@@ -36,6 +40,7 @@ export function SettingsClient({
         تعديلها حتى بعد اكتمال الطلب.
       </p>
 
+      <RekazConnectCard initial={rekaz} />
       <SavedRepliesManager initial={savedReplies} />
       <CatalogManager initial={catalog} />
       <WelcomeMessageCard initial={welcome} quietDays={welcomeQuietDays} />

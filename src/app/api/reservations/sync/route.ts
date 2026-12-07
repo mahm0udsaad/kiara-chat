@@ -24,11 +24,26 @@ export const maxDuration = 60;
 
 /** Why the login failed, in words the salon can act on. */
 function rekazAuthMessage(error: RekazAuthError): string {
-  if (error.reason === "not_configured") {
-    return "لم يتم ربط حساب ركاز بعد — أضيفي بيانات الدخول في إعدادات الخادم";
-  }
   if (error.reason === "unreachable") return "تعذّر الوصول إلى منصة ركاز";
-  return "رفض ركاز بيانات دخول الصالون المحفوظة — تحتاج الإدارة إلى تحديث كلمة مرور ركاز";
+  if (error.reason === "not_configured") {
+    return "لم يتم ربط حساب ركاز بعد — يربطه المدير من «الإعدادات ← ربط ركاز»";
+  }
+  return "انقطع الربط مع ركاز — يعيد المدير ربطه من «الإعدادات ← ربط ركاز»";
+}
+
+/**
+ * The 424 body. `relink` tells the page to show the «ربط ركاز» link, which
+ * only an admin can open; everyone else is told who can fix it.
+ */
+function rekazAuthFailure(error: RekazAuthError, isAdmin: boolean) {
+  return NextResponse.json(
+    {
+      error: rekazAuthMessage(error),
+      relink: error.reason !== "unreachable",
+      canRelink: isAdmin,
+    },
+    { status: 424 },
+  );
 }
 
 export async function GET() {
@@ -46,7 +61,7 @@ export async function GET() {
   } catch (error) {
     console.error("[reservations/sync] preview failed", error);
     if (error instanceof RekazAuthError) {
-      return NextResponse.json({ error: rekazAuthMessage(error) }, { status: 424 });
+      return rekazAuthFailure(error, session.role === "admin");
     }
     return NextResponse.json(
       { error: "تعذّر فحص تحديثات ركاز — حاولي بعد قليل" },
@@ -65,7 +80,7 @@ export async function POST() {
   } catch (e) {
     console.error("[reservations/sync] Rekaz fetch failed", e);
     if (e instanceof RekazAuthError) {
-      return NextResponse.json({ error: rekazAuthMessage(e) }, { status: 424 });
+      return rekazAuthFailure(e, session.role === "admin");
     }
     return NextResponse.json(
       { error: "تعذّر الاتصال بمنصة ركاز — حاولي بعد قليل" },

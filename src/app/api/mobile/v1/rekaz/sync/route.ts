@@ -79,11 +79,13 @@ function rekazFailure(error: unknown, fallbackCode: string, fallbackMessage: str
     return mobileError(
       424,
       "REKAZ_AUTH_REQUIRED",
-      error.reason === "not_configured"
-        ? "لم يتم ربط حساب ركاز بعد — تحتاج الإدارة إلى إدخال بيانات الدخول"
-        : error.reason === "unreachable"
-          ? "تعذّر الوصول إلى منصة ركاز"
-          : "رفض ركاز بيانات دخول الصالون المحفوظة — تحتاج الإدارة إلى تحديث كلمة مرور ركاز",
+      // Linking happens on the web only (it needs the code Rekaz sends), so
+      // the phone says where rather than offering a button.
+      error.reason === "unreachable"
+        ? "تعذّر الوصول إلى منصة ركاز"
+        : error.reason === "not_configured"
+          ? "لم يتم ربط حساب ركاز بعد — يربطه المدير من موقع Kiara: الإعدادات ← ربط ركاز"
+          : "انقطع الربط مع ركاز — يعيد المدير ربطه من موقع Kiara: الإعدادات ← ربط ركاز",
     );
   }
   return mobileError(502, fallbackCode, fallbackMessage);

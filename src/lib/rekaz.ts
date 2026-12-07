@@ -17,8 +17,9 @@ import { fetchWithTimeout } from "@/lib/http-timeout";
 import {
   invalidateRekazAuth,
   RekazAuthError,
-  rekazAuthHeaders,
+  rekazReadAuth,
 } from "@/lib/rekaz-auth";
+import { pauseRekazPulls } from "@/lib/rekaz-connection";
 
 const REKAZ_API = "https://platform.rekaz.io/api/app/reservation";
 
@@ -170,16 +171,20 @@ async function fetchPage(
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
 
   const read = async () => {
-    const auth = await rekazAuthHeaders();
-    return fetchWithTimeout(url, {
+    const credential = await rekazReadAuth();
+    const response = await fetchWithTimeout(url, {
       headers: {
         "X-Requested-With": "XMLHttpRequest",
         __tenant: REKAZ_TENANT_ID,
         Accept: "application/json",
-        ...auth,
+        ...credential.headers,
       },
       cache: "no-store",
     });
+    // Keeps rotated cookies, or pauses pulls when a linked session is refused —
+    // in which case the retry below stops at `rekazReadAuth` with "expired".
+    await credential.observe(response);
+    return response;
   };
 
   let res = await read();
@@ -192,6 +197,7 @@ async function fetchPage(
   }
 
   if (res.status === 401 || res.status === 403) {
+    await pauseRekazPulls(`رفض ركاز قراءة الحجوزات (HTTP ${res.status})`);
     throw new RekazAuthError(
       "Rekaz refused the salon session",
       "rejected",

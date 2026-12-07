@@ -34,6 +34,12 @@
  */
 
 import { fetchWithTimeout } from "@/lib/http-timeout";
+import {
+  linkedRekazSession,
+  observeLinkedSessionResponse,
+  pauseRekazPulls,
+} from "@/lib/rekaz-connection";
+import { cookieHeader } from "@/lib/rekaz-sign-in-steps";
 
 const PLATFORM = "https://platform.rekaz.io";
 const TOKEN_URL = `${PLATFORM}/connect/token`;
@@ -50,7 +56,13 @@ export type RekazAuthReason =
   /** Rekaz rejected the credentials — wrong password, locked, 2FA added. */
   | "rejected"
   /** Rekaz could not be reached at all. */
-  | "unreachable";
+  | "unreachable"
+  /**
+   * Pulls are paused: the session an admin linked was refused, or the stored
+   * password was. Nothing retries until an admin links again from
+   * «الإعدادات ← ربط ركاز» — see `src/lib/rekaz-connection.ts`.
+   */
+  | "expired";
 
 /**
  * A failure to authenticate, as opposed to a failure to read. The sync routes
@@ -114,6 +126,42 @@ export async function rekazAuthHeaders(): Promise<Record<string, string>> {
     // Clear regardless of outcome: a failed login must not be remembered as
     // the in-flight one, or every later caller awaits the same rejection.
     if (inflight === attempt) inflight = null;
+  }
+}
+
+/**
+ * How the next Rekaz read authenticates, and what to do with its answer.
+ *
+ * Since Rekaz began asking for a one-time code at sign-in (2026-12-06), the
+ * session an admin links from the web is the way in; the stored-password path
+ * below only runs when nothing was ever linked. Either way a refusal pauses
+ * the pull instead of retrying it every two minutes.
+ */
+export interface RekazReadAuth {
+  headers: Record<string, string>;
+  observe(response: Response): Promise<void>;
+}
+
+export async function rekazReadAuth(): Promise<RekazReadAuth> {
+  const linked = await linkedRekazSession();
+  if (linked.state === "connected") {
+    return {
+      headers: { Cookie: cookieHeader(linked.jar) },
+      observe: (response) => observeLinkedSessionResponse(linked.jar, response),
+    };
+  }
+  if (linked.state === "expired") {
+    throw new RekazAuthError("Rekaz pulls are paused", "expired", linked.reason ?? undefined);
+  }
+  try {
+    return { headers: await rekazAuthHeaders(), observe: async () => {} };
+  } catch (error) {
+    if (error instanceof RekazAuthError && error.reason === "rejected") {
+      await pauseRekazPulls(
+        `رفض ركاز بيانات الدخول المحفوظة على الخادم${error.detail ? ` (${error.detail})` : ""}`,
+      );
+    }
+    throw error;
   }
 }
 

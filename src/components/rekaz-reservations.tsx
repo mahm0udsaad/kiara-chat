@@ -9,6 +9,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -339,13 +340,27 @@ export function RekazReservations({
     checkedAt: string;
   } | null>(null);
   const [checkingSync, setCheckingSync] = useState(true);
+  // Rekaz refused us (the link ended, or was never made). Retrying cannot fix
+  // it; an admin re-links from settings, so the banner says so and links there.
+  const [rekazLinkProblem, setRekazLinkProblem] = useState<{
+    message: string;
+    canRelink: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/reservations/sync", { method: "GET", cache: "no-store" })
       .then(async (response) => {
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || cancelled) return;
+        if (cancelled) return;
+        if (response.status === 424 && data?.relink) {
+          setRekazLinkProblem({
+            message: String(data.error ?? "انقطع الربط مع ركاز"),
+            canRelink: Boolean(data.canRelink),
+          });
+          return;
+        }
+        if (!response.ok) return;
         setSyncPreview({
           pending: Number(data.preview?.pending ?? 0),
           added: Number(data.preview?.added ?? 0),
@@ -694,9 +709,17 @@ export function RekazReservations({
       const res = await fetch("/api/reservations/sync", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data?.error ?? "تعذّر التحديث من ركاز");
+        if (res.status === 424 && data?.relink) {
+          setRekazLinkProblem({
+            message: String(data.error ?? "انقطع الربط مع ركاز"),
+            canRelink: Boolean(data.canRelink),
+          });
+        } else {
+          setError(data?.error ?? "تعذّر التحديث من ركاز");
+        }
         return;
       }
+      setRekazLinkProblem(null);
       const named = Number(data.namesFilled) || 0;
       const changes = data.changes ?? {};
       setSyncPreview({
@@ -732,6 +755,31 @@ export function RekazReservations({
     </Button>
   );
 
+  const linkBanner = rekazLinkProblem ? (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-rose-950"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <div className="space-y-1">
+          <p className="font-semibold">{rekazLinkProblem.message}</p>
+          <p className="text-xs text-rose-800">
+            {snapshot?.syncedAt
+              ? `آخر سحب ناجح ${formatRelativeTime(snapshot.syncedAt)} — الحجوزات الجديدة لن تظهر حتى إعادة الربط.`
+              : "الحجوزات الجديدة لن تظهر حتى إعادة الربط."}
+            {rekazLinkProblem.canRelink ? "" : " اطلبي من المدير إعادة الربط."}
+          </p>
+        </div>
+      </div>
+      {rekazLinkProblem.canRelink ? (
+        <Button size="sm" asChild>
+          <Link href="/settings#rekaz">ربط ركاز</Link>
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
+
   if (!snapshot) {
     return (
       <Empty>
@@ -745,6 +793,7 @@ export function RekazReservations({
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
+          {linkBanner}
           {syncButton}
           {error ? (
             <p aria-live="polite" className="text-sm text-rose-700">
@@ -756,9 +805,10 @@ export function RekazReservations({
     );
   }
 
+
   return (
     <div className="space-y-3">
-      {checkingSync ? (
+      {linkBanner ? linkBanner : checkingSync ? (
         <div className="flex min-h-12 items-center gap-2 rounded-xl border bg-muted/30 px-4 text-sm text-muted-foreground">
           <Loader2 size={16} className="animate-spin" aria-hidden="true" />
           جارٍ فحص تغييرات ركاز…
