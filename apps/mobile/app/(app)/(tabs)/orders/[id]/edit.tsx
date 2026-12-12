@@ -137,6 +137,19 @@ function EditForm({
   const [duration, setDuration] = useState(order.duration_minutes);
   const [tripType, setTripType] = useState<TripType>(order.trip_type);
   const [specialistId, setSpecialistId] = useState<string | null>(order.specialist_id);
+  const [secondSpecialistId, setSecondSpecialistId] = useState<string | null>(
+    order.second_specialist_id ?? null,
+  );
+  // Adding a colleague to a visit already sent tells her: the push always, and
+  // this WhatsApp copy, which she gets exactly as written here.
+  const sent = order.status === "sent" || order.dispatch_state === "sent";
+  const addingSpecialist =
+    sent &&
+    Boolean(secondSpecialistId) &&
+    secondSpecialistId !== (order.second_specialist_id ?? null);
+  const [addedSpecialistMessage, setAddedSpecialistMessage] = useState(
+    order.specialist_note ?? "",
+  );
   const [driverId, setDriverId] = useState<string | null>(order.driver_id);
   const [returnDriverId, setReturnDriverId] = useState<string | null>(
     order.return_driver_id ?? null,
@@ -148,7 +161,11 @@ function EditForm({
   } | null>(null);
   const [doorPhotoError, setDoorPhotoError] = useState<string | null>(null);
   const [picker, setPicker] = useState<"date" | "time" | null>(null);
-  const [errors, setErrors] = useState<{ location?: string; duration?: string }>({});
+  const [errors, setErrors] = useState<{
+    location?: string;
+    duration?: string;
+    specialists?: string;
+  }>({});
 
   const onPickerChange = (event: DateTimePickerEvent, selected?: Date) => {
     // Android's picker is a dialog and reports its own dismissal.
@@ -194,6 +211,11 @@ function EditForm({
     if (duration < minDurationMinutes || duration > maxDurationMinutes) {
       nextErrors.duration = `مدة الجلسة يجب أن تكون بين ${minDurationMinutes} و${maxDurationMinutes} دقيقة.`;
     }
+    if (secondSpecialistId && !specialistId) {
+      nextErrors.specialists = "حددي الأخصائية الأولى قبل إضافة أخصائية ثانية.";
+    } else if (secondSpecialistId && secondSpecialistId === specialistId) {
+      nextErrors.specialists = "اختاري أخصائيتين مختلفتين.";
+    }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
@@ -204,6 +226,10 @@ function EditForm({
         durationMinutes: duration,
         tripType,
         specialistId,
+        ...(secondSpecialistId !== (order.second_specialist_id ?? null)
+          ? { secondSpecialistId }
+          : {}),
+        ...(addingSpecialist ? { secondSpecialistMessage: addedSpecialistMessage.trim() } : {}),
         driverId,
         returnDriverId: tripType === "one_way" ? returnDriverId : null,
         expectedVersion: order.version,
@@ -469,9 +495,40 @@ function EditForm({
           label="الأخصائية"
           options={options.specialists}
           value={specialistId}
-          onChange={setSpecialistId}
+          onChange={(value) => {
+            setSpecialistId(value);
+            if (value && value === secondSpecialistId) setSecondSpecialistId(null);
+          }}
           allowEmpty
         />
+        <View style={{ gap: spacing.xs }}>
+          <RosterPicker
+            label="أخصائية ثانية (اختياري)"
+            options={options.specialists.filter((person) => person.id !== specialistId)}
+            value={secondSpecialistId}
+            onChange={setSecondSpecialistId}
+            allowEmpty
+          />
+          <Text selectable style={{ ...type.caption, color: colors.textTertiary, ...rtlText }}>
+            تركب مع نفس السائق في نفس الرحلة، فلا تُحسب له رحلة إضافية.
+          </Text>
+          {errors.specialists ? <InlineAlert message={errors.specialists} /> : null}
+        </View>
+        {addingSpecialist ? (
+          <View style={{ gap: spacing.xs }}>
+            <TextAreaField
+              label="رسالة الأخصائية الثانية على واتساب"
+              value={addedSpecialistMessage}
+              onChangeText={setAddedSpecialistMessage}
+              maxLength={3000}
+              minHeight={160}
+              placeholder="تفاصيل الموعد كما ستصلها"
+            />
+            <Text selectable style={{ ...type.caption, color: colors.textTertiary, ...rtlText }}>
+              تصلها هذه الرسالة كما هي مع إشعار في التطبيق. اتركيها فارغة ليصلها الإشعار فقط.
+            </Text>
+          </View>
+        ) : null}
         <RosterPicker
           label="سائق الذهاب"
           options={options.drivers}

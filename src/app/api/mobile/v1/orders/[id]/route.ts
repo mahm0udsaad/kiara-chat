@@ -3,6 +3,7 @@ import {
   listDrivers,
   listSpecialists,
   orderExists,
+  specialistTeamErrorMessage,
   updateDriverOrder,
   type OrderPatch,
 } from "@/lib/dispatch";
@@ -58,7 +59,7 @@ export async function GET(
 
 async function rosterIdsAreValid(patch: OrderPatch): Promise<boolean> {
   const [specialists, drivers] = await Promise.all([
-    patch.specialistId
+    patch.specialistId || patch.secondSpecialistId
       ? listSpecialists({ activeOnly: true })
       : Promise.resolve([]),
     patch.driverId || patch.returnDriverId
@@ -68,6 +69,8 @@ async function rosterIdsAreValid(patch: OrderPatch): Promise<boolean> {
   return (
     (!patch.specialistId ||
       specialists.some((item) => item.id === patch.specialistId)) &&
+    (!patch.secondSpecialistId ||
+      specialists.some((item) => item.id === patch.secondSpecialistId)) &&
     (!patch.driverId || drivers.some((item) => item.id === patch.driverId)) &&
     (!patch.returnDriverId ||
       drivers.some((item) => item.id === patch.returnDriverId))
@@ -167,6 +170,30 @@ export async function PATCH(
         ? body.specialistId.trim() || null
         : null;
   }
+
+  if (body.secondSpecialistId !== undefined) {
+    if (
+      body.secondSpecialistId !== null &&
+      typeof body.secondSpecialistId !== "string"
+    ) {
+      return mobileError(
+        400,
+        "INVALID_SECOND_SPECIALIST",
+        "secondSpecialistId must be a string or null",
+      );
+    }
+    patch.secondSpecialistId =
+      typeof body.secondSpecialistId === "string"
+        ? body.secondSpecialistId.trim() || null
+        : null;
+    if (patch.secondSpecialistId && patch.secondSpecialistId === patch.specialistId) {
+      return mobileError(400, "SPECIALISTS_MUST_DIFFER", "اختاري أخصائيتين مختلفتين");
+    }
+  }
+  const addedSpecialistMessage =
+    typeof body.secondSpecialistMessage === "string"
+      ? body.secondSpecialistMessage.slice(0, 3_000)
+      : null;
 
   if (body.driverId !== undefined) {
     if (body.driverId !== null && typeof body.driverId !== "string") {
@@ -288,6 +315,7 @@ export async function PATCH(
           role: auth.session.role,
         },
       },
+      { addedSpecialistMessage },
     );
     return mobileData({
       order: orderForMobileSession(order, auth.session),
@@ -295,6 +323,10 @@ export async function PATCH(
   } catch (error) {
     if (isDistrictUnavailable(error)) {
       return mobileError(400, "DISTRICT_NOT_AVAILABLE", DISTRICT_UNAVAILABLE_MESSAGE);
+    }
+    const teamError = specialistTeamErrorMessage(error);
+    if (teamError) {
+      return mobileError(400, "SPECIALIST_TEAM_INVALID", teamError);
     }
     if (error instanceof OperationalCommandError && error.isConflict) {
       return mobileError(

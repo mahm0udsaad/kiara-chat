@@ -2134,6 +2134,12 @@ export interface OrderPatch {
   durationMinutes?: number;
   tripType?: TripType;
   specialistId?: string | null;
+  /**
+   * A colleague joining the same visit — same car, same trip — or null to take
+   * her off it. Before this, the only way to add one after the order was sent
+   * was «فريق إضافي», a second order that counted a trip the driver never made.
+   */
+  secondSpecialistId?: string | null;
   driverId?: string | null;
   returnDriverId?: string | null;
   /** Owner/manager-only — the routes gate this before calling. */
@@ -2164,8 +2170,29 @@ export async function updateDriverOrder(
     idempotencyKey: string;
     actor: OperationsActor;
   },
+  options: {
+    /**
+     * The WhatsApp copy for a specialist this edit adds, exactly as the
+     * employee confirmed it in the edit sheet. Blank sends none: she still
+     * gets the push and the order in her app.
+     */
+    addedSpecialistMessage?: string | null;
+  } = {},
 ): Promise<DriverOrderRow> {
   const supabase = await createServerSupabaseClient();
+  // Read before the edit so a newly added specialist is told she is on the
+  // visit, rather than told it "changed" as if she had been on it all along.
+  let previousSecondSpecialistId: string | null = null;
+  if (patch.secondSpecialistId !== undefined) {
+    const { data: before } = await getAdminSupabaseClient()
+      .from("driver_orders")
+      .select("second_specialist_id")
+      .eq("id", id)
+      .eq("restaurant_id", KIARA_RESTAURANT_ID)
+      .maybeSingle();
+    previousSecondSpecialistId =
+      (before?.second_specialist_id as string | null | undefined) ?? null;
+  }
   const result = await updateOrderCommand({
     restaurantId: KIARA_RESTAURANT_ID,
     orderId: id,
@@ -2207,6 +2234,44 @@ export async function updateDriverOrder(
   const specialistId = row.specialist_id;
   const driverId = row.driver_id;
   const returnDriverId = row.return_driver_id ?? null;
+  // Only a sent order has anyone to tell: before dispatch the colleague is
+  // simply preselected, and the dispatch preview sends her the order itself.
+  const alreadySent = row.status === "sent" || row.dispatch_state === "sent";
+  const addedSpecialistId =
+    alreadySent &&
+    patch.secondSpecialistId &&
+    patch.secondSpecialistId !== previousSecondSpecialistId &&
+    row.second_specialist_id === patch.secondSpecialistId
+      ? patch.secondSpecialistId
+      : null;
+
+  // She is told the order is hers — push, plus the copy the employee confirmed
+  // — and is left out of the "updated" notice below. Her driver is not told
+  // of a new trip: she rides in the car already going.
+  if (addedSpecialistId) {
+    notifyFieldOrderAssigned({
+      orderId: id,
+      customerName,
+      specialistIds: [addedSpecialistId],
+      driverId: null,
+    }).catch(() => null);
+    const message = options.addedSpecialistMessage?.trim().slice(0, 3000) ?? "";
+    if (message.length >= 2 && isOpenWaConfigured()) {
+      void (async () => {
+        try {
+          const { data: added } = await getAdminSupabaseClient()
+            .from("specialists")
+            .select("phone")
+            .eq("id", addedSpecialistId)
+            .eq("restaurant_id", KIARA_RESTAURANT_ID)
+            .maybeSingle();
+          if (added?.phone) await ordersNumber.sendText(added.phone, message);
+        } catch {
+          // WhatsApp errors are non-fatal; the push and the app carry it.
+        }
+      })();
+    }
+  }
 
   // The specialist is told in her own language on both channels; the driver
   // copy stays Arabic. Her row is read once here so the push (fired now) and
@@ -2236,7 +2301,7 @@ export async function updateDriverOrder(
     orderId: id,
     customerName,
     specialistId,
-    secondSpecialistId: row.second_specialist_id,
+    secondSpecialistId: addedSpecialistId ? null : row.second_specialist_id,
     driverId,
     returnDriverId,
     specialistCopy: specialistCopy
@@ -2292,6 +2357,27 @@ export async function updateDriverOrder(
   }
 
   return row;
+}
+
+/**
+ * The edit command names a bad specialist pairing by code; staff read it as
+ * Arabic. Null when the error is something else.
+ */
+export function specialistTeamErrorMessage(error: unknown): string | null {
+  const code = error instanceof Error ? error.message : "";
+  switch (code) {
+    case "SPECIALISTS_MUST_DIFFER":
+      return "اختاري أخصائيتين مختلفتين";
+    case "SECOND_SPECIALIST_NEEDS_PRIMARY":
+      return "حددي الأخصائية الأولى قبل إضافة أخصائية ثانية";
+    case "SECOND_SPECIALIST_NOT_AVAILABLE":
+      return "الأخصائية الثانية غير متاحة";
+    case "ORDER_PATCH_INVALID":
+      // A database still without this change refuses the new field.
+      return "إضافة أخصائية ثانية غير متاحة بعد، حدّثي لاحقًا";
+    default:
+      return null;
+  }
 }
 
 export async function cancelDriverOrder(
@@ -2818,10 +2904,13 @@ const ARRIVAL_FMT = new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
 /**
  * The driver's copy: who he is carrying, when, and where to.
  *
- * He is given no customer phone and no service list. His job is the journey —
- * the address, the time, and how long she will be inside so he knows when to
- * come back. The door photo, when there is one, follows this message as its own
- * attachment.
+ * He is given no service list. His job is the journey — the address, the
+ * time, and how long she will be inside so he knows when to come back — and
+ * the customer's number, so he can call her at the gate himself instead of the
+ * team forwarding it by hand on every order (asked for 2026-12-12). It is part
+ * of the default text, so the employee still sees and can edit it in the
+ * dispatch preview. The door photo, when there is one, follows this message
+ * as its own attachment.
  */
 export function formatDriverOrderMessage(o: {
   specialistName: string;
@@ -2843,10 +2932,24 @@ export function formatDriverOrderMessage(o: {
     `🚕 نوع الرحلة: ${TRIP_TYPE_LABEL[o.tripType]}`,
     `📍 موقع الزبونة: ${o.customerLocation}`,
   ];
+  const phone = dialablePhone(o.customerPhone);
+  if (phone) lines.push(`📞 رقم الزبونة: ${phone}`);
   if (o.sessionLink) {
     lines.push("", "📲 جلساتك وتأكيد البداية والنهاية:", o.sessionLink);
   }
   return lines.join("\n");
+}
+
+/**
+ * A number the driver can tap to call, or null. Orders carry +E.164, but a
+ * WhatsApp @lid or group id is not a number and must not read like one.
+ */
+function dialablePhone(value: string | null | undefined): string | null {
+  const compact = (value ?? "").replace(/[\s-]/g, "");
+  if (!/^\+?\d{8,15}$/.test(compact)) return null;
+  // A national number ("05…") stays as it is; bare international digits get
+  // their "+" so the tap dials abroad correctly.
+  return compact.startsWith("+") || compact.startsWith("0") ? compact : `+${compact}`;
 }
 
 /**

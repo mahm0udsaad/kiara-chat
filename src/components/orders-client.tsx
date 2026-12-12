@@ -72,6 +72,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -779,7 +780,14 @@ function OrderCard({
             </Button>
           )}
           {order.driver_id && order.status !== "cancelled" ? (
-            <Button variant="outline" onClick={addTeam} disabled={addingTeam}>
+            <Button
+              variant="outline"
+              onClick={addTeam}
+              disabled={addingTeam}
+              // A colleague in the same car is added from the details sheet;
+              // this one is a second car and costs the driver run a trip.
+              title="بسيارة وسائق آخر. لأخصائية معها في نفس السيارة: افتحي تفاصيل الحجز"
+            >
               {addingTeam ? (
                 <Spinner data-icon="inline-start" />
               ) : (
@@ -847,6 +855,12 @@ function OrderDetailsSheet({
   const [duration, setDuration] = useState(String(order.duration_minutes));
   const [tripType, setTripType] = useState<TripType>(order.trip_type);
   const [specialistId, setSpecialistId] = useState(order.specialist_id ?? "");
+  const [secondSpecialistId, setSecondSpecialistId] = useState(
+    order.second_specialist_id ?? "",
+  );
+  const [addedSpecialistMessage, setAddedSpecialistMessage] = useState(
+    order.specialist_note ?? "",
+  );
   const [driverId, setDriverId] = useState(order.driver_id ?? "");
   const [districtId, setDistrictId] = useState(order.district_id ?? "");
   const [districts, setDistricts] = useState<District[]>([]);
@@ -888,6 +902,8 @@ function OrderDetailsSheet({
     setDuration(String(order.duration_minutes));
     setTripType(order.trip_type);
     setSpecialistId(order.specialist_id ?? "");
+    setSecondSpecialistId(order.second_specialist_id ?? "");
+    setAddedSpecialistMessage(order.specialist_note ?? "");
     setDriverId(order.driver_id ?? "");
     setDistrictId(order.district_id ?? "");
     setError(null);
@@ -930,7 +946,16 @@ function OrderDetailsSheet({
 
   const legs = fieldLegsOf(order.field_progress, order.sent_at);
 
+  // A colleague added to a visit already sent is told: the push always, and
+  // the WhatsApp copy below exactly as written.
+  const secondChanged = (secondSpecialistId || null) !== (order.second_specialist_id ?? null);
+  const addingSpecialist =
+    (order.status === "sent" || order.dispatch_state === "sent") &&
+    Boolean(secondSpecialistId) &&
+    secondChanged;
+
   const dirty =
+    secondChanged ||
     (arrivalIso !== null && arrivalIso !== new Date(order.arrival_at).toISOString()) ||
     location.trim() !== order.customer_location ||
     Number(duration) !== order.duration_minutes ||
@@ -945,6 +970,12 @@ function OrderDetailsSheet({
     if (!location.trim()) return setError("موقع الزبونة مطلوب");
     const minutes = Number(duration);
     if (!Number.isFinite(minutes) || minutes < 5) return setError("مدة الجلسة غير صحيحة");
+    if (secondSpecialistId && !specialistId) {
+      return setError("حددي الأخصائية الأولى قبل إضافة أخصائية ثانية");
+    }
+    if (secondSpecialistId && secondSpecialistId === specialistId) {
+      return setError("اختاري أخصائيتين مختلفتين");
+    }
 
     setSaving(true);
     try {
@@ -957,6 +988,12 @@ function OrderDetailsSheet({
           durationMinutes: minutes,
           tripType,
           specialistId: specialistId || null,
+          // Only when changed: an API without the field refuses any edit
+          // that carries it.
+          ...(secondChanged ? { secondSpecialistId: secondSpecialistId || null } : {}),
+          ...(addingSpecialist
+            ? { secondSpecialistMessage: addedSpecialistMessage.trim() }
+            : {}),
           driverId: driverId || null,
           expectedVersion: order.version,
           idempotencyKey: crypto.randomUUID(),
@@ -981,6 +1018,10 @@ function OrderDetailsSheet({
     duration,
     tripType,
     specialistId,
+    secondChanged,
+    secondSpecialistId,
+    addingSpecialist,
+    addedSpecialistMessage,
     driverId,
     districtId,
     order.district_id,
@@ -1099,7 +1140,11 @@ function OrderDetailsSheet({
               <FieldLabel htmlFor={`specialist-${order.id}`}>الأخصائية</FieldLabel>
               <Select
                 value={specialistId || "none"}
-                onValueChange={(value) => setSpecialistId(value === "none" ? "" : value)}
+                onValueChange={(value) => {
+                  const next = value === "none" ? "" : value;
+                  setSpecialistId(next);
+                  if (next && next === secondSpecialistId) setSecondSpecialistId("");
+                }}
               >
                 <SelectTrigger id={`specialist-${order.id}`} className="min-h-11 w-full">
                   <SelectValue placeholder="لم تُحدد" />
@@ -1116,6 +1161,54 @@ function OrderDetailsSheet({
                 </SelectContent>
               </Select>
             </Field>
+
+            <Field>
+              <FieldLabel htmlFor={`second-specialist-${order.id}`}>
+                أخصائية ثانية (اختياري)
+              </FieldLabel>
+              <Select
+                value={secondSpecialistId || "none"}
+                onValueChange={(value) => setSecondSpecialistId(value === "none" ? "" : value)}
+              >
+                <SelectTrigger id={`second-specialist-${order.id}`} className="min-h-11 w-full">
+                  <SelectValue placeholder="بدون" />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    <SelectItem value="none">بدون</SelectItem>
+                    {specialists
+                      .filter((item) => item.id !== specialistId)
+                      .map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.full_name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                تركب مع نفس السائق في نفس الرحلة، فلا تُحسب له رحلة إضافية.
+              </FieldDescription>
+            </Field>
+
+            {addingSpecialist ? (
+              <Field>
+                <FieldLabel htmlFor={`second-specialist-message-${order.id}`}>
+                  رسالة الأخصائية الثانية على واتساب
+                </FieldLabel>
+                <Textarea
+                  id={`second-specialist-message-${order.id}`}
+                  value={addedSpecialistMessage}
+                  onChange={(event) => setAddedSpecialistMessage(event.target.value)}
+                  maxLength={3000}
+                  rows={6}
+                  placeholder="تفاصيل الموعد كما ستصلها"
+                />
+                <FieldDescription>
+                  تصلها هذه الرسالة كما هي مع إشعار في التطبيق. اتركيها فارغة ليصلها الإشعار فقط.
+                </FieldDescription>
+              </Field>
+            ) : null}
 
             <Field>
               <FieldLabel htmlFor={`driver-${order.id}`}>السائق</FieldLabel>

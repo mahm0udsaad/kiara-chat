@@ -706,7 +706,9 @@ export default function OrderDetailScreen() {
                 {
                   key: "extra-team",
                   label: "إرسال فريق إضافي لنفس الزيارة",
-                  detail: "طلب جديد بنفس الموعد والموقع",
+                  // A colleague in the same car is added from the edit
+                  // screen instead; this one costs the driver run a trip.
+                  detail: "بسيارة وسائق آخر. لأخصائية معها في نفس السيارة: تعديل بيانات الطلب",
                   icon: "person.2" as const,
                   onPress: () =>
                     Alert.alert(

@@ -318,13 +318,19 @@ export async function notifyFieldOrderAssigned(input: {
   orderId: string;
   customerName: string | null;
   specialistIds: string[];
-  driverId: string;
+  /**
+   * Null tells only the specialists: a colleague joining a visit already on
+   * the road is not a new trip for its driver.
+   */
+  driverId: string | null;
   /** A re-nudge from the orders screen, not the first time they are told. */
   repeat?: boolean;
 }): Promise<FieldPushDeliverySummary> {
   const [specialistTokens, driverTokens] = await Promise.all([
     activeTokensForRoster("specialist", input.specialistIds),
-    activeTokensForRoster("driver", [input.driverId]),
+    input.driverId
+      ? activeTokensForRoster("driver", [input.driverId])
+      : Promise.resolve(new Map<string, string[]>()),
   ]);
   const name = input.customerName || "العميلة";
   const languages = await specialistLanguageRows(input.specialistIds);
@@ -342,7 +348,7 @@ export async function notifyFieldOrderAssigned(input: {
         fieldMessage(to, { ...copy, data }),
       );
     }),
-    ...(driverTokens.get(input.driverId) ?? []).map((to) => fieldMessage(to, {
+    ...(input.driverId ? driverTokens.get(input.driverId) ?? [] : []).map((to) => fieldMessage(to, {
       title: input.repeat ? "تذكير برحلتك" : "رحلة جديدة لك",
       body: `افتح تفاصيل طلب ${name} وأكّد الرحلة.`,
       data,

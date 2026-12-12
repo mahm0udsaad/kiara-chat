@@ -300,6 +300,8 @@ export type OrderSummary = {
   return_driver_id?: string | null;
   specialist_name: string | null;
   second_specialist_name?: string | null;
+  /** The specialist's dispatch message as it was sent. */
+  specialist_note?: string | null;
   driver_name: string | null;
   driver_phone: string | null;
   return_driver_name?: string | null;
@@ -402,6 +404,13 @@ export type OrderPatch = {
   durationMinutes?: number;
   tripType?: TripType;
   specialistId?: string | null;
+  /**
+   * A colleague in the same car for the same visit. Send it only when it
+   * changed: an API without the field refuses any edit that carries it.
+   */
+  secondSpecialistId?: string | null;
+  /** The WhatsApp copy for a newly added specialist, as the employee confirmed it. */
+  secondSpecialistMessage?: string;
   driverId?: string | null;
   returnDriverId?: string | null;
   /** Owner-entered driver fare based on the customer's distance. */

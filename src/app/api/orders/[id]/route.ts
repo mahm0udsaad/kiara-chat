@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   cancelDriverOrder,
   orderExists,
+  specialistTeamErrorMessage,
   updateDriverOrder,
   type OrderPatch,
 } from "@/lib/dispatch";
@@ -83,6 +84,23 @@ export async function PATCH(
   if (body?.specialistId !== undefined) {
     patch.specialistId = (String(body.specialistId ?? "").trim() || null) as string | null;
   }
+  // Sent only when it changed, so an edit that leaves her alone still saves
+  // on a database without the field.
+  if (body?.secondSpecialistId !== undefined) {
+    patch.secondSpecialistId =
+      (String(body.secondSpecialistId ?? "").trim() || null) as string | null;
+  }
+  if (
+    patch.secondSpecialistId &&
+    patch.specialistId &&
+    patch.secondSpecialistId === patch.specialistId
+  ) {
+    return NextResponse.json({ error: "اختاري أخصائيتين مختلفتين" }, { status: 400 });
+  }
+  const addedSpecialistMessage =
+    typeof body?.secondSpecialistMessage === "string"
+      ? body.secondSpecialistMessage.slice(0, 3000)
+      : null;
   if (body?.driverId !== undefined) {
     patch.driverId = (String(body.driverId ?? "").trim() || null) as string | null;
   }
@@ -141,15 +159,20 @@ export async function PATCH(
       return NextResponse.json({ error: "الطلب غير موجود" }, { status: 404 });
     }
 
-    const order = await updateDriverOrder(id, patch, {
-      expectedVersion,
-      idempotencyKey,
-      actor: {
-        userId: session.userId,
-        teamMemberId: session.teamMemberId,
-        role: session.role,
+    const order = await updateDriverOrder(
+      id,
+      patch,
+      {
+        expectedVersion,
+        idempotencyKey,
+        actor: {
+          userId: session.userId,
+          teamMemberId: session.teamMemberId,
+          role: session.role,
+        },
       },
-    });
+      { addedSpecialistMessage },
+    );
     return NextResponse.json({
       ok: true,
       order: canSeeTripCost(session)
@@ -160,6 +183,8 @@ export async function PATCH(
     if (isDistrictUnavailable(error)) {
       return NextResponse.json({ error: DISTRICT_UNAVAILABLE_MESSAGE }, { status: 400 });
     }
+    const teamError = specialistTeamErrorMessage(error);
+    if (teamError) return NextResponse.json({ error: teamError }, { status: 400 });
     if (error instanceof OperationalCommandError && error.isConflict) {
       return NextResponse.json(
         {
