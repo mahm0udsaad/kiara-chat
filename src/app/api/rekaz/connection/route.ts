@@ -108,7 +108,10 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     if (error instanceof RekazLinkError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json(
+        { error: error.message, phoneSetup: error.phoneSetup },
+        { status: error.status },
+      );
     }
     // Never log the request body: it carries the password.
     console.error("[rekaz/connection] link step failed", body.action, error);

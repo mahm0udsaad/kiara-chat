@@ -30,6 +30,9 @@ const METHOD_LABEL: Record<RekazCodeMethod, string> = {
   email: "البريد الإلكتروني",
 };
 
+/** Rekaz signed the account in but wants its phone verified on its own site. */
+class PhoneSetupError extends Error {}
+
 async function post(body: Record<string, unknown>) {
   const res = await fetch("/api/rekaz/connection", {
     method: "POST",
@@ -37,7 +40,10 @@ async function post(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error ?? "تعذّر إكمال ربط ركاز");
+  if (!res.ok) {
+    const message = data?.error ?? "تعذّر إكمال ربط ركاز";
+    throw data?.phoneSetup ? new PhoneSetupError(message) : new Error(message);
+  }
   return data;
 }
 
@@ -61,6 +67,7 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [phoneSetup, setPhoneSetup] = useState(initial?.phoneSetup ?? false);
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/rekaz/connection", { cache: "no-store" });
@@ -75,6 +82,14 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
     try {
       await action();
     } catch (e) {
+      if (e instanceof PhoneSetupError) {
+        // The code was accepted and used up; the next try starts from the top.
+        setPhoneSetup(true);
+        setStep({ kind: "idle" });
+        setPassword("");
+        setCode("");
+        return;
+      }
       setError(e instanceof Error ? e.message : "تعذّر إكمال ربط ركاز");
     } finally {
       setBusy(false);
@@ -83,6 +98,7 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
 
   const connected = (data: { pull?: { ok: boolean; changes?: { added: number; updated: number; removed: number } } }) => {
     setStep({ kind: "idle" });
+    setPhoneSetup(false);
     setPassword("");
     setCode("");
     const changes = data.pull?.ok ? data.pull.changes : null;
@@ -96,6 +112,8 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
 
   const start = () =>
     run(async () => {
+      // This attempt finds out again whether the phone still needs verifying.
+      setPhoneSetup(false);
       const data = await post({ action: "start", email, password });
       // The password has done its job; do not keep it in the page either.
       setPassword("");
@@ -172,7 +190,7 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
             <p className="font-medium">انقطع الربط — سحب الحجوزات متوقف حتى إعادة الربط</p>
             <p className="text-xs text-rose-800">
               {connection.expiredAt ? `منذ ${formatRelativeTime(connection.expiredAt)}` : ""}
-              {connection.lastError ? ` · ${connection.lastError}` : ""}
+              {connection.lastError && !phoneSetup ? ` · ${connection.lastError}` : ""}
             </p>
           </div>
         </div>
@@ -182,6 +200,31 @@ export function RekazConnectCard({ initial }: { initial: RekazConnectionStatus |
           واحدة ويُدخل الرمز، وبعدها تُسحب الحجوزات تلقائياً.
         </p>
       )}
+
+      {phoneSetup ? (
+        <div
+          role="status"
+          className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+        >
+          <p className="font-medium">ركاز يطلب توثيق جوال الحساب أولاً</p>
+          <ol className="list-decimal space-y-1 ps-5">
+            <li>
+              سجّلي الدخول في{" "}
+              <a
+                href="https://platform.rekaz.io"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium underline"
+              >
+                موقع ركاز
+              </a>{" "}
+              بنفس الحساب.
+            </li>
+            <li>في صفحة «أمّن حسابك» أكّدي رقم الجوال بالرمز الذي يصلك.</li>
+            <li>ارجعي إلى هنا وسجّلي الدخول من جديد لإعادة الربط.</li>
+          </ol>
+        </div>
+      ) : null}
 
       {step.kind === "idle" ? (
         <form

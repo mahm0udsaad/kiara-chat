@@ -19,7 +19,7 @@ import {
   RekazAuthError,
   rekazReadAuth,
 } from "@/lib/rekaz-auth";
-import { pauseRekazPulls } from "@/lib/rekaz-connection";
+import { pauseRekazPulls, refusalReason } from "@/lib/rekaz-connection";
 
 const REKAZ_API = "https://platform.rekaz.io/api/app/reservation";
 
@@ -197,11 +197,12 @@ async function fetchPage(
   }
 
   if (res.status === 401 || res.status === 403) {
-    await pauseRekazPulls(`رفض ركاز قراءة الحجوزات (HTTP ${res.status})`);
+    const reason = await refusalReason("رفض ركاز قراءة الحجوزات", res);
+    await pauseRekazPulls(reason);
     throw new RekazAuthError(
       "Rekaz refused the salon session",
       "rejected",
-      `HTTP ${res.status}`
+      reason
     );
   }
   if (!res.ok) {

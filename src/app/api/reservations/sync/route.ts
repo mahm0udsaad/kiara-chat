@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getKiaraSession } from "@/lib/tenant";
 import { fetchRekazReservations, isCancelledReservation } from "@/lib/rekaz";
 import { RekazAuthError } from "@/lib/rekaz-auth";
+import { needsPhoneSetup } from "@/lib/rekaz-sign-in-steps";
 import {
   fillMissingCustomerNames,
   publishReservationsSnapshot,
@@ -27,6 +28,9 @@ function rekazAuthMessage(error: RekazAuthError): string {
   if (error.reason === "unreachable") return "تعذّر الوصول إلى منصة ركاز";
   if (error.reason === "not_configured") {
     return "لم يتم ربط حساب ركاز بعد — يربطه المدير من «الإعدادات ← ربط ركاز»";
+  }
+  if (needsPhoneSetup(error.detail)) {
+    return "ركاز يطلب توثيق جوال الحساب — يوثّقه المدير في موقع ركاز ثم يعيد الربط من «الإعدادات ← ربط ركاز»";
   }
   return "انقطع الربط مع ركاز — يعيد المدير ربطه من «الإعدادات ← ربط ركاز»";
 }

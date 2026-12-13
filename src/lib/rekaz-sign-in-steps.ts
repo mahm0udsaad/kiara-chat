@@ -16,6 +16,11 @@
  *   POST /api/app/two-factor/login/email/send (no body)
  *   POST /api/app/two-factor/login/verify     {method, code, rememberMe}
  *        → {succeeded, isLockedOut, errorMessage, method, stepUpToken}
+ *
+ * Read again on 2026-12-14: any API call can answer 403 with
+ * `{error: {code: "SP:TwoFactor:SetupRequired"}}`. The session is alive, but
+ * Rekaz makes the account verify its phone (/Account/TwoFactorSetup) before it
+ * may do anything else. A dead session answers 401.
  */
 
 export type CookieJar = Record<string, string>;
@@ -109,6 +114,42 @@ export function readLoginAnswer(body: unknown): LoginOutcome {
     return { kind: "needs_code" };
   }
   return { kind: "rejected", message: answer.errorMessage?.trim() || null };
+}
+
+/** Why Rekaz refused a request, as far as its answer says. */
+export interface RekazRefusal {
+  status: number;
+  code: string | null;
+  message: string | null;
+}
+
+/** The two spellings Rekaz's own web app checks for. */
+const PHONE_SETUP_CODES = ["SP:TwoFactor:SetupRequired", "two_factor_setup_required"];
+
+const textOrNull = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() ? value.trim() : null;
+
+/** ABP wraps failures as `{error: {code, message}}`; some answers are flat. */
+export function readRefusal(status: number, body: unknown): RekazRefusal {
+  const answer = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const source = (
+    answer.error && typeof answer.error === "object" ? answer.error : answer
+  ) as Record<string, unknown>;
+  return { status, code: textOrNull(source.code), message: textOrNull(source.message) };
+}
+
+/**
+ * The refusal as it is stored in `rekaz_connections.last_error`. Rekaz's code
+ * is kept verbatim: `needsPhoneSetup` finds it there again.
+ */
+export function describeRefusal(prefix: string, refusal: RekazRefusal): string {
+  const facts = [`HTTP ${refusal.status}`, refusal.code, refusal.message].filter(Boolean);
+  return `${prefix} (${facts.join(" · ")})`;
+}
+
+/** True when a code, or a stored reason carrying one, means "verify the phone first". */
+export function needsPhoneSetup(reason: string | null | undefined): boolean {
+  return Boolean(reason) && PHONE_SETUP_CODES.some((code) => reason!.includes(code));
 }
 
 export interface CodeOptions {

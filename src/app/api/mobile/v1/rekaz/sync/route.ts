@@ -6,6 +6,7 @@ import {
 } from "@/lib/mobile/http";
 import { fetchRekazReservations, type RekazFetchResult } from "@/lib/rekaz";
 import { RekazAuthError } from "@/lib/rekaz-auth";
+import { needsPhoneSetup } from "@/lib/rekaz-sign-in-steps";
 import { applyRekazSync, previewRekazSync } from "@/lib/rekaz-sync";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
@@ -85,7 +86,9 @@ function rekazFailure(error: unknown, fallbackCode: string, fallbackMessage: str
         ? "تعذّر الوصول إلى منصة ركاز"
         : error.reason === "not_configured"
           ? "لم يتم ربط حساب ركاز بعد — يربطه المدير من موقع Kiara: الإعدادات ← ربط ركاز"
-          : "انقطع الربط مع ركاز — يعيد المدير ربطه من موقع Kiara: الإعدادات ← ربط ركاز",
+          : needsPhoneSetup(error.detail)
+            ? "ركاز يطلب توثيق جوال الحساب — يوثّقه المدير في موقع ركاز ثم يعيد الربط من موقع Kiara: الإعدادات ← ربط ركاز"
+            : "انقطع الربط مع ركاز — يعيد المدير ربطه من موقع Kiara: الإعدادات ← ربط ركاز",
     );
   }
   return mobileError(502, fallbackCode, fallbackMessage);

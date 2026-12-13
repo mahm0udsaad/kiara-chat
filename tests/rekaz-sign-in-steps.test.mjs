@@ -16,6 +16,9 @@ const {
   readLoginAnswer,
   readCodeOptions,
   readVerifyAnswer,
+  readRefusal,
+  describeRefusal,
+  needsPhoneSetup,
 } = loaded.exports;
 
 const now = Date.parse("2026-12-07T12:00:00Z");
@@ -110,4 +113,32 @@ test("verify answers: accepted, locked, wrong code", () => {
     kind: "wrong_code",
     message: "الرمز غير صحيح",
   });
+});
+
+test("a phone-setup refusal is recognised, and still is after being stored", () => {
+  const refusal = readRefusal(403, {
+    error: { code: "SP:TwoFactor:SetupRequired", message: "فعّل التحقق بخطوتين للمتابعة." },
+  });
+  assert.deepEqual(refusal, {
+    status: 403,
+    code: "SP:TwoFactor:SetupRequired",
+    message: "فعّل التحقق بخطوتين للمتابعة.",
+  });
+  const stored = describeRefusal("رفض ركاز الجلسة", refusal);
+  assert.equal(
+    stored,
+    "رفض ركاز الجلسة (HTTP 403 · SP:TwoFactor:SetupRequired · فعّل التحقق بخطوتين للمتابعة.)",
+  );
+  assert.equal(needsPhoneSetup(stored), true);
+  assert.equal(needsPhoneSetup(readRefusal(403, { code: "two_factor_setup_required" }).code), true);
+});
+
+test("any other refusal is not taken for phone setup", () => {
+  const denied = readRefusal(403, { error: { code: "Volo.Authorization:010001", message: "ممنوع" } });
+  assert.equal(needsPhoneSetup(denied.code), false);
+  for (const body of [null, "", "<html>", [], { error: "x" }, { error: null }]) {
+    assert.deepEqual(readRefusal(401, body), { status: 401, code: null, message: null });
+  }
+  assert.equal(describeRefusal("رفض ركاز الجلسة", readRefusal(401, null)), "رفض ركاز الجلسة (HTTP 401)");
+  assert.equal(needsPhoneSetup(null), false);
 });

@@ -4,9 +4,12 @@ import { fetchWithTimeout } from "@/lib/http-timeout";
 import {
   antiForgeryToken,
   cookieHeader,
+  describeRefusal,
   mergeSetCookies,
+  needsPhoneSetup,
   readCodeOptions,
   readLoginAnswer,
+  readRefusal,
   readVerifyAnswer,
   REKAZ_TWO_FACTOR_METHOD,
   type CookieJar,
@@ -47,6 +50,8 @@ export class RekazLinkError extends Error {
   constructor(
     message: string,
     readonly status: number = 400,
+    /** Rekaz wants the account's phone verified on its own site first. */
+    readonly phoneSetup: boolean = false,
   ) {
     super(message);
     this.name = "RekazLinkError";
@@ -155,6 +160,25 @@ const RESERVATION_PROBE =
 async function finishLink(jar: CookieJar, rekazEmail: string | null, session: KiaraSession) {
   const probe = await platformRequest(RESERVATION_PROBE, { jar });
   if (probe.response.status === 401 || probe.response.status === 403) {
+    const refusal = readRefusal(probe.response.status, probe.body);
+    const phoneSetup = needsPhoneSetup(refusal.code);
+    // This sign-in is used up. `status` and any session that still works stay
+    // as they are; only the reason is recorded.
+    await saveRow({
+      pending_cookies: null,
+      pending_expires_at: null,
+      pending_methods: null,
+      pending_masked_phone: null,
+      pending_masked_email: null,
+      last_error: describeRefusal("رفض ركاز الربط", refusal).slice(0, 500),
+    });
+    if (phoneSetup) {
+      throw new RekazLinkError(
+        "ركاز يطلب توثيق جوال هذا الحساب أولاً — وثّقيه في موقع ركاز ثم أعيدي الربط هنا",
+        403,
+        true,
+      );
+    }
     throw new RekazLinkError(
       "تم الدخول إلى ركاز لكن هذا الحساب لا يملك صلاحية عرض الحجوزات",
       403,
@@ -345,6 +369,8 @@ export interface RekazConnectionStatus {
   lastOkAt: string | null;
   expiredAt: string | null;
   lastError: string | null;
+  /** The link is down because Rekaz wants the account's phone verified first. */
+  phoneSetup: boolean;
   pending: {
     methods: RekazCodeMethod[];
     maskedPhone: string | null;
@@ -376,6 +402,7 @@ export async function getRekazConnectionStatus(): Promise<RekazConnectionStatus>
     lastOkAt: row?.last_ok_at ?? null,
     expiredAt: row?.expired_at ?? null,
     lastError: row?.last_error ?? null,
+    phoneSetup: row?.status !== "connected" && needsPhoneSetup(row?.last_error),
     pending:
       pendingLive && row
         ? {
@@ -404,6 +431,15 @@ export async function linkedRekazSession(): Promise<LinkedSession> {
   return { state: "connected", jar: row.session_cookies };
 }
 
+/** Rekaz's own reason for a refusal. Reads a copy, so the caller keeps the body. */
+export async function refusalReason(prefix: string, response: Response): Promise<string> {
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  return describeRefusal(prefix, readRefusal(response.status, body));
+}
+
 /** Last time `last_ok_at` was written from this instance; one write per few minutes is plenty. */
 let lastOkWrite = 0;
 
@@ -417,7 +453,7 @@ export async function observeLinkedSessionResponse(
   response: Response,
 ): Promise<void> {
   if (response.status === 401 || response.status === 403) {
-    await pauseRekazPulls(`رفض ركاز الجلسة (HTTP ${response.status})`, { dropSession: true });
+    await pauseRekazPulls(await refusalReason("رفض ركاز الجلسة", response), { dropSession: true });
     return;
   }
   if (!response.ok) return;
