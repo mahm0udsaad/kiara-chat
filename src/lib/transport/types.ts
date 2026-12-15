@@ -78,9 +78,16 @@ export interface MessageTransport {
   ): Promise<SendResult>;
 }
 
-/** Media as a transport delivers it to the ingest webhook. */
+/**
+ * Media as a transport delivers it to the ingest webhook: one file on an
+ * inbound engine event. Small files come inline as `base64`.
+ * A file too big for Vercel's 4.5 MB request limit comes as `mediaId`, which
+ * Kiara fetches from the same engine with its send token.
+ */
 export interface InboundMediaBlob {
-  base64: string;
+  base64?: string;
+  mediaId?: string;
+  size?: number;
   contentType: string;
   filename?: string | null;
 }

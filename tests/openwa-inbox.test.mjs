@@ -85,7 +85,7 @@ function webhook({
   customerName = null,
   upload = async () => ({ path: "stored" }),
 } = {}) {
-  const calls = { messages: [], activity: [], handled: [], jobs: [], transport: [], acks: [], claimed: [], lids: [], lookups: [], uploads: [] };
+  const calls = { messages: [], activity: [], handled: [], jobs: [], transport: [], acks: [], claimed: [], lids: [], lookups: [], uploads: [], fetches: [] };
   // Answers the quote lookup from `originals`, applying the filters it was given.
   const quoteAdmin = {
     from: (table) => {
@@ -131,14 +131,20 @@ function webhook({
     "@/lib/server-conversations": db,
     "@/lib/storage-media": {
       uploadBase64Media: async (input) => { calls.uploads.push(input); return upload(input); },
+      storeMediaFromUrl: async (input) => {
+        calls.fetches.push(input);
+        return { storage_path: "held", content_type: input.contentType, size_bytes: null, delivery_status: "stored", source_url: input.url };
+      },
       messageTypeFromContentType: () => "image",
     },
+    "@/lib/transport/openwa": { ORDERS_ENGINE: { url: "http://orders.engine:2787/", token: "orders-send-token" } },
     "@/lib/reply-context": load("src/lib/reply-context.ts", {
       "@/lib/supabase/admin": { getAdminSupabaseClient: () => quoteAdmin },
     }),
     // The second customer-facing engine is recognised only by its own token.
     "@/lib/whatsapp-senders": {
       senderForIngestToken: (header) => (header === "Bearer cs-test-token" ? "openwa_cs" : null),
+      engineConfigFor: (id) => (id === "openwa_cs" ? { url: "http://cs.engine:2788", token: "cs-send-token" } : null),
     },
     "@/lib/staff-threads": {
       staffKindForPhone: async (phone) => (staffPhones.includes(phone) ? "driver" : null),
@@ -208,6 +214,35 @@ test("phone replies and group media retain their inbox semantics", async () => {
   assert.equal(group.calls.messages[0].messageType, "image");
   assert.equal(group.calls.messages[0].metadata.participant_name, "Staff");
   assert.equal(group.calls.jobs.length, 0);
+});
+
+test("a file too big to send inline is fetched from the engine its token names", async () => {
+  // Vercel refuses requests over 4.5 MB, so the engine sends big files by id.
+  const pdf = { mediaId: "a1B2c3D4e5F6g7H8i9J0kL", size: 6_000_000, contentType: "application/pdf", filename: "إيصال.pdf" };
+  const cs = webhook({ provider: "meta" });
+  assert.equal((await cs.send({ ...inbound, messageType: "document", body: "", media: [pdf] }, "cs-test-token")).status, 200);
+  assert.equal(cs.calls.uploads.length, 0);
+  assert.deepEqual(
+    [cs.calls.fetches[0].url, cs.calls.fetches[0].bearer, cs.calls.fetches[0].originalFilename],
+    ["http://cs.engine:2788/media/a1B2c3D4e5F6g7H8i9J0kL", "cs-send-token", "إيصال.pdf"],
+  );
+  const [stored] = cs.calls.messages[0].metadata.media;
+  assert.equal(stored.storage_path, "held");
+  assert.equal(stored.size_bytes, 6_000_000);
+  // The engine forgets the file after the request, and staff clients read the slot.
+  assert.equal("source_url" in stored, false);
+
+  const orders = webhook({ provider: "openwa" });
+  await orders.send({ ...inbound, media: [pdf] });
+  assert.equal(orders.calls.fetches[0].url, "http://orders.engine:2787/media/a1B2c3D4e5F6g7H8i9J0kL");
+  assert.equal(orders.calls.fetches[0].bearer, "orders-send-token");
+
+  // The id is only ever a path segment of our own engine, never a URL or a path.
+  const bad = webhook({ provider: "meta" });
+  for (const mediaId of ["../status", "http://evil.example/x", "short", ""]) {
+    assert.equal((await bad.send({ ...inbound, media: [{ ...pdf, mediaId }] }, "cs-test-token")).status, 400);
+  }
+  assert.equal(bad.calls.fetches.length, 0);
 });
 
 test("both retry and concurrent duplicate suppress downstream activity", async () => {

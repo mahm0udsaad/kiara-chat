@@ -240,6 +240,8 @@ export async function storeMediaFromUrl(params: {
   contentType: string;
   /** Basic-auth credentials, when the provider's media URL requires them. */
   auth?: { username: string; password: string } | null;
+  /** A bearer token instead, for a WhatsApp engine of our own. */
+  bearer?: string | null;
   originalFilename?: string | null;
 }): Promise<StoredMediaSlot> {
   const base: StoredMediaSlot = {
@@ -255,6 +257,8 @@ export async function storeMediaFromUrl(params: {
       `${params.auth.username}:${params.auth.password}`,
     ).toString("base64");
     headers.Authorization = `Basic ${token}`;
+  } else if (params.bearer) {
+    headers.Authorization = `Bearer ${params.bearer}`;
   }
 
   let lastError = "unknown";

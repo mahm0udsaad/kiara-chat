@@ -37,7 +37,9 @@ export function isOpenWaEvent(value: unknown): value is OpenWaEvent {
     || !Number.isFinite(value.timestamp) || value.timestamp <= 0
     || !Number.isFinite(new Date(value.timestamp * 1000).getTime()))) return false;
   if (value.media != null && (!Array.isArray(value.media) || !value.media.every((blob) =>
-    record(blob) && typeof blob.base64 === "string"
+    record(blob)
+    && (typeof blob.base64 === "string"
+      || (typeof blob.mediaId === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(blob.mediaId)))
     && typeof blob.contentType === "string" && !!blob.contentType.trim()
     && optionalString(blob.filename)))) return false;
   return true;

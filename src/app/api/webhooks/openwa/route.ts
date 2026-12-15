@@ -31,8 +31,11 @@ import {
 import {
   uploadBase64Media,
   messageTypeFromContentType,
+  storeMediaFromUrl,
   type StoredMediaSlot,
 } from "@/lib/storage-media";
+import { ORDERS_ENGINE } from "@/lib/transport/openwa";
+import { engineConfigFor } from "@/lib/whatsapp-senders";
 import { clipQuote, resolveReplyTo } from "@/lib/reply-context";
 import type { ReplyTo } from "@/lib/reply-quote";
 import type { OpenWaEvent, OpenWaQuoted } from "@/lib/transport/types";
@@ -179,6 +182,45 @@ async function replyToFor(
     text: clipQuote(quoted.body),
     ...(thumbnail ? { media: [thumbnail] } : {}),
   };
+}
+
+/**
+ * A file the engine held back because it was too big to send inline (Vercel
+ * refuses requests over 4.5 MB, which lost every larger PDF and video). It is
+ * fetched from the engine that sent the event, the one its ingest token named,
+ * so the event itself never chooses where Kiara connects.
+ */
+async function storeHeldMedia(
+  account: string,
+  conversationId: string,
+  mediaId: string,
+  blob: { contentType: string; filename?: string | null; size?: number },
+): Promise<StoredMediaSlot> {
+  const engine = account === "openwa" ? ORDERS_ENGINE : engineConfigFor(account);
+  if (!engine?.url || !engine.token) {
+    console.error(`[openwa] held media but no engine configured for ${account}`);
+    return {
+      storage_path: null,
+      content_type: blob.contentType,
+      size_bytes: blob.size ?? null,
+      original_filename: blob.filename ?? null,
+      delivery_status: "failed",
+      fetch_error: "engine not configured",
+    };
+  }
+  const slot = await storeMediaFromUrl({
+    restaurantId: KIARA_RESTAURANT_ID,
+    conversationId,
+    url: `${engine.url.replace(/\/+$/, "")}/media/${encodeURIComponent(mediaId)}`,
+    contentType: blob.contentType,
+    bearer: engine.token,
+    originalFilename: blob.filename ?? null,
+  });
+  // The engine forgets the file once this request ends, so its address is no
+  // use for a retry, and the slot is shown to staff clients.
+  const stored: StoredMediaSlot = { ...slot, size_bytes: slot.size_bytes ?? blob.size ?? null };
+  delete stored.source_url;
+  return stored;
 }
 
 /** A driver or specialist is not "العميلة": quote them by their thread's name. */
@@ -422,13 +464,15 @@ export async function POST(request: NextRequest) {
   if (event.media?.length) {
     for (const blob of event.media) {
       mediaSlots.push(
-        await uploadBase64Media({
-          restaurantId: KIARA_RESTAURANT_ID,
-          conversationId: conv.id,
-          contentType: blob.contentType,
-          base64: blob.base64,
-          originalFilename: blob.filename ?? null,
-        })
+        blob.mediaId
+          ? await storeHeldMedia(account, conv.id, blob.mediaId, blob)
+          : await uploadBase64Media({
+              restaurantId: KIARA_RESTAURANT_ID,
+              conversationId: conv.id,
+              contentType: blob.contentType,
+              base64: blob.base64 ?? "",
+              originalFilename: blob.filename ?? null,
+            })
       );
     }
     if (event.media[0]) {
