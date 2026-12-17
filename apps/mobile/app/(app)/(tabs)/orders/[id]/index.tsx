@@ -469,6 +469,13 @@ export default function OrderDetailScreen() {
                 name={order.return_driver_name ?? null}
               />
             ) : null}
+            {order.second_return_driver_id ? (
+              <AssignmentCard
+                role={`عودة ${order.second_specialist_name ?? "الأخصائية الثانية"}`}
+                icon="car"
+                name={order.second_return_driver_name ?? null}
+              />
+            ) : null}
           </View>
           {!ready ? (
             <View

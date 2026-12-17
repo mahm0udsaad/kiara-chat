@@ -298,6 +298,7 @@ export type OrderSummary = {
   second_specialist_id?: string | null;
   driver_id: string | null;
   return_driver_id?: string | null;
+  second_return_driver_id?: string | null;
   specialist_name: string | null;
   second_specialist_name?: string | null;
   /** The specialist's dispatch message as it was sent. */
@@ -306,8 +307,11 @@ export type OrderSummary = {
   driver_phone: string | null;
   return_driver_name?: string | null;
   return_driver_phone?: string | null;
+  second_return_driver_name?: string | null;
+  second_return_driver_phone?: string | null;
   price: number | null;
   return_price?: number | null;
+  second_return_price?: number | null;
   /** The customer's district, which prices the trip. Optional at every step. */
   district_id?: string | null;
   district_name?: string | null;
@@ -413,10 +417,12 @@ export type OrderPatch = {
   secondSpecialistMessage?: string;
   driverId?: string | null;
   returnDriverId?: string | null;
+  secondReturnDriverId?: string | null;
   /** Owner-entered driver fare based on the customer's distance. */
   price?: number | null;
   /** Owner-entered fare for the return-only driver. */
   returnPrice?: number | null;
+  secondReturnPrice?: number | null;
   /** Any employee. The trip cost follows from it; null clears both. */
   districtId?: string | null;
   expectedVersion: number;
@@ -1384,6 +1390,7 @@ export type FieldOrder = {
   secondSpecialistId: string | null;
   driverId: string | null;
   returnDriverId: string | null;
+  secondReturnDriverId: string | null;
   arrivalAt: string;
   durationMinutes: number;
   tripType: TripType;
@@ -1394,6 +1401,7 @@ export type FieldOrder = {
   secondSpecialistName: string | null;
   driverName: string | null;
   returnDriverName: string | null;
+  secondReturnDriverName: string | null;
   /** Approved visit services in the order the specialist should perform them. */
   services: { id: string; name: string; minutes: number }[];
   progress: FieldOrderProgress;

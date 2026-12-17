@@ -135,6 +135,7 @@ type OrderRow = {
   specialist_id: string | null;
   driver_id: string | null;
   return_driver_id: string | null;
+  second_return_driver_id: string | null;
   trip_type: "one_way" | "round_trip";
   arrival_at: string;
   duration_minutes: number;
@@ -144,6 +145,7 @@ type OrderRow = {
   merged_into_order_id?: string | null;
   price: number | null;
   return_price: number | null;
+  second_return_price: number | null;
   district_id: string | null;
 };
 type ProgressRow = {
@@ -377,7 +379,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       settle(pageRowsByDay(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
         admin
           .from("driver_orders")
-          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price, district_id")
+          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, second_return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price, second_return_price, district_id")
           .eq("restaurant_id", KIARA_RESTAURANT_ID)
           .gte("arrival_at", sliceStart)
           .lt("arrival_at", sliceEnd)
@@ -672,7 +674,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
     // as one he never finished, with two steps he never confirmed.
     if (
       order.status === "cancelled" ||
-      (!order.driver_id && !order.return_driver_id) ||
+      (!order.driver_id && !order.return_driver_id && !order.second_return_driver_id) ||
       !overlapsWindow(order.arrival_at, order.duration_minutes, startMinute, endMinute)
     ) continue;
     const linked = reservationsByVisit.size
@@ -750,6 +752,23 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         completed: Boolean(returnCompletedAt),
         completedAt: returnCompletedAt,
         tripCost: order.return_price == null ? null : Number(order.return_price),
+        tripKm: legKm(bandKmOf(order), order.trip_type, "return"),
+        driverLeg: "return",
+        driverSteps: null,
+        serviceTiming: null,
+      });
+    }
+    if (order.second_return_driver_id) {
+      driverEvents.push({
+        ...common,
+        id: `order:driver:second-return:${order.id}`,
+        visitKey: `driver:second-return:${order.id}`,
+        personIds: [order.second_return_driver_id],
+        service: "عودة الأخصائية الثانية من منزل العميلة",
+        status: returnCompletedAt ? "Done" : "Scheduled",
+        completed: Boolean(returnCompletedAt),
+        completedAt: returnCompletedAt,
+        tripCost: order.second_return_price == null ? null : Number(order.second_return_price),
         tripKm: legKm(bandKmOf(order), order.trip_type, "return"),
         driverLeg: "return",
         driverSteps: null,

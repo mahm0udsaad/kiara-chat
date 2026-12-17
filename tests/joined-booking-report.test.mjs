@@ -24,11 +24,12 @@ const reservation = (id, orderId, arrivalAt, durationMinutes, amount) => ({
 });
 const order = (id, extra) => ({
   id, conversation_id: `conv-${id}`, customer_phone: id, specialist_id: "sp", second_specialist_id: null,
-  driver_id: null, return_driver_id: null, trip_type: "round_trip", price: null, return_price: null,
+  driver_id: null, return_driver_id: null, second_return_driver_id: null,
+  trip_type: "round_trip", price: null, return_price: null, second_return_price: null,
   status: "pending", sent_at: null, updated_at: null, updated_by: null, merged_into_order_id: null, ...extra,
 });
 
-async function report({ outcome = "done", joined = true } = {}) {
+async function report({ outcome = "done", joined = true, splitReturn = false } = {}) {
   const tables = {
     rekaz_reservations: [
       reservation("r1", "o1", "2026-11-30T13:30:00Z", 60, 200),
@@ -37,7 +38,10 @@ async function report({ outcome = "done", joined = true } = {}) {
     ],
     driver_orders: [
       order("host", {
-        driver_id: "drv", price: 25, status: "sent", sent_at: "2026-11-30T10:41:00Z",
+        driver_id: "drv", second_specialist_id: splitReturn ? "sp-2" : null,
+        second_return_driver_id: splitReturn ? "drv-2" : null,
+        price: splitReturn ? 50 : 25, second_return_price: splitReturn ? 25 : null,
+        status: "sent", sent_at: "2026-11-30T10:41:00Z",
         arrival_at: "2026-11-30T13:30:00Z", duration_minutes: 180, rekaz_source_id: "r1",
       }),
       order("guest", {
@@ -49,7 +53,10 @@ async function report({ outcome = "done", joined = true } = {}) {
       order_id: "host", service_started_at: "2026-11-30T13:30:00Z", completed_at: "2026-11-30T16:30:00Z",
       completion_outcome: outcome, completion_note: null,
     }],
-    drivers: [{ id: "drv", full_name: "اياد" }],
+    drivers: [
+      { id: "drv", full_name: "أحمد" },
+      { id: "drv-2", full_name: "طه" },
+    ],
   };
   const admin = {
     from: (table) => {
@@ -87,6 +94,16 @@ test("the driver is counted and paid for one trip", async () => {
   assert.equal(driverSettlements.length, 1);
   assert.equal(driverSettlements[0].orders, 1);
   assert.equal(driverSettlements[0].totalTripCost, 25);
+  assert.equal(totals.missingTripCosts, 0);
+});
+
+test("a second specialist can return with another driver without downgrading the outbound driver's round trip", async () => {
+  const { driverSettlements, totals } = await report({ splitReturn: true });
+  assert.deepEqual(
+    driverSettlements.map((row) => [row.driverName, row.totalTripCost]),
+    [["أحمد", 50], ["طه", 25]],
+  );
+  assert.equal(totals.tripCosts, 75);
   assert.equal(totals.missingTripCosts, 0);
 });
 

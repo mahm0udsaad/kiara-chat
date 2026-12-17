@@ -49,9 +49,14 @@ export function TripDistrictCard({
         : "بدون حي — لا تُسجل تكلفة للمشوار حتى يُختار الحي.";
     }
     const outbound = `${order.driver_name ? `مشوار ${order.driver_name}` : "المشوار"}: ${priceFormatter.format(order.price)}`;
-    return order.return_price != null
-      ? `${outbound} · العودة${order.return_driver_name ? ` مع ${order.return_driver_name}` : ""}: ${priceFormatter.format(order.return_price)}`
-      : outbound;
+    const legs = [outbound];
+    if (order.return_price != null) {
+      legs.push(`العودة${order.return_driver_name ? ` مع ${order.return_driver_name}` : ""}: ${priceFormatter.format(order.return_price)}`);
+    }
+    if (order.second_return_price != null) {
+      legs.push(`عودة الأخصائية الثانية${order.second_return_driver_name ? ` مع ${order.second_return_driver_name}` : ""}: ${priceFormatter.format(order.second_return_price)}`);
+    }
+    return legs.join(" · ");
   };
 
   return (

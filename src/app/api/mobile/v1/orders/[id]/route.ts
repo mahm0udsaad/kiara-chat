@@ -62,7 +62,7 @@ async function rosterIdsAreValid(patch: OrderPatch): Promise<boolean> {
     patch.specialistId || patch.secondSpecialistId
       ? listSpecialists({ activeOnly: true })
       : Promise.resolve([]),
-    patch.driverId || patch.returnDriverId
+    patch.driverId || patch.returnDriverId || patch.secondReturnDriverId
       ? listDrivers({ activeOnly: true })
       : Promise.resolve([]),
   ]);
@@ -73,7 +73,9 @@ async function rosterIdsAreValid(patch: OrderPatch): Promise<boolean> {
       specialists.some((item) => item.id === patch.secondSpecialistId)) &&
     (!patch.driverId || drivers.some((item) => item.id === patch.driverId)) &&
     (!patch.returnDriverId ||
-      drivers.some((item) => item.id === patch.returnDriverId))
+      drivers.some((item) => item.id === patch.returnDriverId)) &&
+    (!patch.secondReturnDriverId ||
+      drivers.some((item) => item.id === patch.secondReturnDriverId))
   );
 }
 
@@ -224,6 +226,23 @@ export async function PATCH(
         : null;
   }
 
+  if (body.secondReturnDriverId !== undefined) {
+    if (
+      body.secondReturnDriverId !== null &&
+      typeof body.secondReturnDriverId !== "string"
+    ) {
+      return mobileError(
+        400,
+        "INVALID_SECOND_RETURN_DRIVER",
+        "secondReturnDriverId must be a string or null",
+      );
+    }
+    patch.secondReturnDriverId =
+      typeof body.secondReturnDriverId === "string"
+        ? body.secondReturnDriverId.trim() || null
+        : null;
+  }
+
   if (body.price !== undefined) {
     if (!auth.session.isOwner) {
       return mobileError(
@@ -263,6 +282,31 @@ export async function PATCH(
       );
     }
     patch.returnPrice = returnPrice;
+  }
+
+  if (body.secondReturnPrice !== undefined) {
+    if (!auth.session.isOwner) {
+      return mobileError(
+        403,
+        "PRICE_FORBIDDEN",
+        "Only the owner can edit the second return trip cost",
+      );
+    }
+    const secondReturnPrice =
+      body.secondReturnPrice === null || body.secondReturnPrice === ""
+        ? null
+        : Number(body.secondReturnPrice);
+    if (
+      secondReturnPrice !== null &&
+      (!Number.isFinite(secondReturnPrice) || secondReturnPrice < 0)
+    ) {
+      return mobileError(
+        400,
+        "INVALID_SECOND_RETURN_PRICE",
+        "secondReturnPrice must be zero or greater",
+      );
+    }
+    patch.secondReturnPrice = secondReturnPrice;
   }
 
   // Any member: the district is a fact about the address. Its fare is applied

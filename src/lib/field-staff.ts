@@ -54,6 +54,7 @@ export interface FieldOrder {
   secondSpecialistId: string | null;
   driverId: string | null;
   returnDriverId: string | null;
+  secondReturnDriverId: string | null;
   arrivalAt: string;
   durationMinutes: number;
   tripType: TripType;
@@ -64,6 +65,7 @@ export interface FieldOrder {
   secondSpecialistName: string | null;
   driverName: string | null;
   returnDriverName: string | null;
+  secondReturnDriverName: string | null;
   /** Approved visit services in the order the specialist should perform them. */
   services: Array<{
     id: string;
@@ -403,6 +405,7 @@ const ORDER_COLS_BASE =
 const ORDER_COLS_WITH_SECOND = `${ORDER_COLS_BASE}, second_specialist_id`;
 const ORDER_COLS_WITH_NOTES = `${ORDER_COLS_WITH_SECOND}, driver_note, specialist_note, specialist_voice_path, door_photo_path`;
 const ORDER_COLS_WITH_RETURN = `${ORDER_COLS_WITH_NOTES}, return_driver_id`;
+const ORDER_COLS_WITH_SECOND_RETURN = `${ORDER_COLS_WITH_RETURN}, second_return_driver_id`;
 
 function nextFieldActionForViewer(
   progress: FieldOrderProgress,
@@ -422,11 +425,15 @@ function nextFieldActionForViewer(
   const primaryDriverId = (row.driver_id as string | null) ?? null;
   const assignedReturnDriverId =
     (row.return_driver_id as string | null) ?? null;
+  const secondReturnDriverId =
+    (row.second_return_driver_id as string | null) ?? null;
   const returnDriverId =
     assignedReturnDriverId ??
     (row.trip_type === "round_trip" ? primaryDriverId : null);
   const isOutboundDriver = session.rosterId === primaryDriverId;
-  const isReturnDriver = session.rosterId === returnDriverId;
+  const isReturnDriver =
+    session.rosterId === returnDriverId ||
+    session.rosterId === secondReturnDriverId;
 
   if (isOutboundDriver && !progress.driverClientArrivedAt) {
     return {
@@ -462,7 +469,11 @@ async function loadOrdersForSession(
       ? query.or(
           `specialist_id.eq.${session.rosterId},second_specialist_id.eq.${session.rosterId}`,
         )
-      : cols.includes("return_driver_id")
+      : cols.includes("second_return_driver_id")
+        ? query.or(
+            `driver_id.eq.${session.rosterId},return_driver_id.eq.${session.rosterId},second_return_driver_id.eq.${session.rosterId}`,
+          )
+        : cols.includes("return_driver_id")
         ? query.or(
             `driver_id.eq.${session.rosterId},return_driver_id.eq.${session.rosterId}`,
           )
@@ -493,7 +504,10 @@ async function loadOrdersForSession(
   // Same deploy-ahead-of-migration guard the operations reads use: without the
   // notes the app is merely quieter, so a missing column must not blank out
   // the field team's day.
-  let { data: orders, error } = await build(ORDER_COLS_WITH_RETURN);
+  let { data: orders, error } = await build(ORDER_COLS_WITH_SECOND_RETURN);
+  if (error?.message.includes("second_return_driver_id")) {
+    ({ data: orders, error } = await build(ORDER_COLS_WITH_RETURN));
+  }
   if (error?.message.includes("return_driver_id")) {
     ({ data: orders, error } = await build(ORDER_COLS_WITH_NOTES));
   }
@@ -514,6 +528,7 @@ async function loadOrdersForSession(
   const driverIds = [...new Set(rows.flatMap((row) => [
     row.driver_id as string,
     row.return_driver_id as string,
+    row.second_return_driver_id as string,
   ]).filter(Boolean))];
   const orderIds = rows.map((row) => row.id as string);
 
@@ -659,6 +674,8 @@ async function loadOrdersForSession(
       secondSpecialistId: (row.second_specialist_id as string | null) ?? null,
       driverId: (row.driver_id as string | null) ?? null,
       returnDriverId: (row.return_driver_id as string | null) ?? null,
+      secondReturnDriverId:
+        (row.second_return_driver_id as string | null) ?? null,
       arrivalAt: row.arrival_at as string,
       durationMinutes: Number(row.duration_minutes),
       tripType: row.trip_type as TripType,
@@ -674,6 +691,9 @@ async function loadOrdersForSession(
       driverName: row.driver_id ? drivers.get(row.driver_id as string) ?? null : null,
       returnDriverName: row.return_driver_id
         ? drivers.get(row.return_driver_id as string) ?? null
+        : null,
+      secondReturnDriverName: row.second_return_driver_id
+        ? drivers.get(row.second_return_driver_id as string) ?? null
         : null,
       services: servicesByOrder.get(row.id as string) ?? [],
       progress,
@@ -705,6 +725,7 @@ async function loadOrdersForSession(
         if (session.role === "specialist") return Boolean(order.progress.completedAt);
         const isReturnDriver =
           order.returnDriverId === session.rosterId ||
+          order.secondReturnDriverId === session.rosterId ||
           (order.tripType === "round_trip" && order.driverId === session.rosterId);
         return isReturnDriver
           ? Boolean(order.progress.driverReturnedAt)

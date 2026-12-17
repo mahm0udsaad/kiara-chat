@@ -107,6 +107,11 @@ export async function PATCH(
   if (body?.returnDriverId !== undefined) {
     patch.returnDriverId = (String(body.returnDriverId ?? "").trim() || null) as string | null;
   }
+  if (body?.secondReturnDriverId !== undefined) {
+    patch.secondReturnDriverId = (
+      String(body.secondReturnDriverId ?? "").trim() || null
+    ) as string | null;
+  }
   if (body?.price !== undefined) {
     if (!canSeeTripCost(session)) {
       return NextResponse.json({ error: "تكلفة المشوار للمالكة فقط" }, { status: 403 });

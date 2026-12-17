@@ -190,6 +190,8 @@ export interface DriverOrder {
   driver_id: string | null;
   /** Optional second driver responsible only for returning the specialist. */
   return_driver_id?: string | null;
+  /** Return-driver override for the second specialist on a shared visit. */
+  second_return_driver_id?: string | null;
   arrival_at: string; // ISO
   customer_location: string;
   customer_phone: string;
@@ -202,6 +204,8 @@ export interface DriverOrder {
   price: number | null;
   /** Separate fare paid to the return-only driver. */
   return_price?: number | null;
+  /** Separate fare for the second specialist's additional return car. */
+  second_return_price?: number | null;
   status: DriverOrderStatus;
   sent_at: string | null;
   created_at: string;
@@ -258,6 +262,8 @@ export interface DriverOrderRow extends DriverOrder {
   driver_phone: string | null;
   return_driver_name?: string | null;
   return_driver_phone?: string | null;
+  second_return_driver_name?: string | null;
+  second_return_driver_phone?: string | null;
   district_name?: string | null;
   customer_name: string | null;
   /** Who last edited it, for the "عُدّل بواسطة …" line. */

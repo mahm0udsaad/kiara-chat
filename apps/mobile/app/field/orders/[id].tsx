@@ -638,6 +638,12 @@ export default function FieldOrderDetailScreen() {
           <SectionHeader title={t("orderTeam")} />
           <Card padded={false} style={{ paddingHorizontal: spacing.lg }}>
             <DetailRow icon="sparkles" label={t("specialist")} value={order.specialistName ?? t("unassignedFeminine")} />
+            {order.secondSpecialistName ? (
+              <>
+                <Divider inset={46} />
+                <DetailRow icon="sparkles" label="الأخصائية الثانية" value={order.secondSpecialistName} />
+              </>
+            ) : null}
             <Divider inset={46} />
             <DetailRow icon="car" label="سائق الذهاب" value={order.driverName ?? t("unassignedMasculine")} />
             {order.returnDriverId ? (
@@ -647,6 +653,16 @@ export default function FieldOrderDetailScreen() {
                   icon="car"
                   label="سائق العودة"
                   value={order.returnDriverName ?? t("unassignedMasculine")}
+                />
+              </>
+            ) : null}
+            {order.secondReturnDriverId ? (
+              <>
+                <Divider inset={46} />
+                <DetailRow
+                  icon="car"
+                  label={`عودة ${order.secondSpecialistName ?? "الأخصائية الثانية"}`}
+                  value={order.secondReturnDriverName ?? t("unassignedMasculine")}
                 />
               </>
             ) : null}

@@ -154,11 +154,13 @@ type LocalOrderRow = {
   second_specialist_id: string | null;
   driver_id: string | null;
   return_driver_id: string | null;
+  second_return_driver_id: string | null;
   trip_type: "one_way" | "round_trip";
   arrival_at: string;
   duration_minutes: number;
   price: number | null;
   return_price: number | null;
+  second_return_price: number | null;
   status: string;
   sent_at: string | null;
   rekaz_source_id: string | null;
@@ -243,7 +245,7 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
     pageRowsByDay<LocalOrderRow>(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
       admin
         .from("driver_orders")
-        .select("id, conversation_id, customer_phone, specialist_id, second_specialist_id, driver_id, return_driver_id, trip_type, arrival_at, duration_minutes, price, return_price, status, sent_at, rekaz_source_id, merged_into_order_id, updated_at, updated_by")
+        .select("id, conversation_id, customer_phone, specialist_id, second_specialist_id, driver_id, return_driver_id, second_return_driver_id, trip_type, arrival_at, duration_minutes, price, return_price, second_return_price, status, sent_at, rekaz_source_id, merged_into_order_id, updated_at, updated_by")
         .eq("restaurant_id", KIARA_RESTAURANT_ID)
         .gte("arrival_at", sliceStart)
         .lt("arrival_at", sliceEnd)
@@ -253,7 +255,11 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
   ]);
 
   const localIds = locals.map((order) => order.id);
-  const driverIds = [...new Set(locals.flatMap((order) => [order.driver_id, order.return_driver_id]).filter((id): id is string => Boolean(id)))];
+  const driverIds = [...new Set(locals.flatMap((order) => [
+    order.driver_id,
+    order.return_driver_id,
+    order.second_return_driver_id,
+  ]).filter((id): id is string => Boolean(id)))];
   const specialistIds = [...new Set(locals.flatMap((order) => [order.specialist_id, order.second_specialist_id]).filter((id): id is string => Boolean(id)))];
   const conversationIds = [...new Set(locals.map((order) => order.conversation_id).filter(Boolean))];
   // Every id list goes out in slices (see rowsByIdChunks): sent whole, a
@@ -497,7 +503,10 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
       const missingReturnCost = Boolean(
         local.return_driver_id && isDispatched && local.return_price == null,
       );
-      const isMissingCost = missingOutboundCost || missingReturnCost;
+      const missingSecondReturnCost = Boolean(
+        local.second_return_driver_id && isDispatched && local.second_return_price == null,
+      );
+      const isMissingCost = missingOutboundCost || missingReturnCost || missingSecondReturnCost;
 
       if (actualMinutes != null) {
         timedOrders += 1;
@@ -508,8 +517,12 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
       if (isOverrun) serviceOverruns += 1;
       if (missingOutboundCost) missingTripCosts += 1;
       if (missingReturnCost) missingTripCosts += 1;
+      if (missingSecondReturnCost) missingTripCosts += 1;
       if (isDispatched && local.price != null) tripCosts += Number(local.price) || 0;
       if (isDispatched && local.return_price != null) tripCosts += Number(local.return_price) || 0;
+      if (isDispatched && local.second_return_price != null) {
+        tripCosts += Number(local.second_return_price) || 0;
+      }
 
       const addSettlement = (driverId: string | null, cost: number | null) => {
         if (!driverId || !isDispatched) return;
@@ -531,6 +544,7 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
       };
       addSettlement(local.driver_id, local.price);
       addSettlement(local.return_driver_id, local.return_price);
+      addSettlement(local.second_return_driver_id, local.second_return_price);
 
       const kinds: OrderProblemKind[] = [];
       if (isLate) kinds.push("late");
@@ -542,7 +556,7 @@ export async function getOrdersReport(raw: OperationsReportInput): Promise<Order
           orderId: local.id,
           customerName: customerNames.get(local.conversation_id) ?? null,
           customerPhone: local.customer_phone,
-          driverName: [local.driver_id, local.return_driver_id]
+          driverName: [local.driver_id, local.return_driver_id, local.second_return_driver_id]
             .filter((id): id is string => Boolean(id))
             .map((id) => driverNames.get(id))
             .filter((name): name is string => Boolean(name))

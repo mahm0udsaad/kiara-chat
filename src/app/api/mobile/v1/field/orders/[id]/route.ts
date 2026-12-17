@@ -132,6 +132,7 @@ export async function POST(
           secondSpecialistId: order.secondSpecialistId,
           driverId: order.driverId,
           returnDriverId: order.returnDriverId,
+          secondReturnDriverId: order.secondReturnDriverId,
           tripType: order.tripType,
           progress: order.progress,
         });

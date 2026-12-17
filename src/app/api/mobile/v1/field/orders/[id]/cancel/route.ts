@@ -51,6 +51,7 @@ export async function POST(
         secondSpecialistId: order.secondSpecialistId,
         driverId: order.driverId,
         returnDriverId: order.returnDriverId,
+        secondReturnDriverId: order.secondReturnDriverId,
         specialistCopy: { title: "إلغاء الطلب", body: notification },
         driverCopy: { title: "إلغاء الطلب", body: notification },
       });

@@ -154,6 +154,9 @@ function EditForm({
   const [returnDriverId, setReturnDriverId] = useState<string | null>(
     order.return_driver_id ?? null,
   );
+  const [secondReturnDriverId, setSecondReturnDriverId] = useState<string | null>(
+    order.second_return_driver_id ?? null,
+  );
   const [doorPhoto, setDoorPhoto] = useState<{
     uri: string;
     name: string;
@@ -166,6 +169,43 @@ function EditForm({
     duration?: string;
     specialists?: string;
   }>({});
+
+  const primarySpecialistName =
+    options.specialists.find((person) => person.id === specialistId)?.full_name ??
+    "الأخصائية الأولى";
+  const secondSpecialistName =
+    options.specialists.find((person) => person.id === secondSpecialistId)?.full_name ??
+    "الأخصائية الثانية";
+  const primaryReturnDriverId =
+    returnDriverId ?? (tripType === "round_trip" ? driverId : null);
+  // Null in the database means the second specialist shares the primary
+  // specialist's return car. An explicit id is stored only when she splits.
+  const effectiveSecondReturnDriverId =
+    secondReturnDriverId ?? primaryReturnDriverId;
+
+  const setPrimaryReturnDriver = (value: string | null) => {
+    if (value && secondReturnDriverId === value) {
+      setSecondReturnDriverId(null);
+    }
+    if (!value) {
+      setTripType("one_way");
+      setReturnDriverId(null);
+      return;
+    }
+    if (value === driverId) {
+      setTripType("round_trip");
+      setReturnDriverId(null);
+      return;
+    }
+    setTripType("one_way");
+    setReturnDriverId(value);
+  };
+
+  const setSecondSpecialistReturnDriver = (value: string | null) => {
+    // Choosing the same car removes the override; choosing another driver —
+    // including the outbound driver — records the split explicitly.
+    setSecondReturnDriverId(value === primaryReturnDriverId ? null : value);
+  };
 
   const onPickerChange = (event: DateTimePickerEvent, selected?: Date) => {
     // Android's picker is a dialog and reports its own dismissal.
@@ -232,6 +272,7 @@ function EditForm({
         ...(addingSpecialist ? { secondSpecialistMessage: addedSpecialistMessage.trim() } : {}),
         driverId,
         returnDriverId: tripType === "one_way" ? returnDriverId : null,
+        secondReturnDriverId: secondSpecialistId ? secondReturnDriverId : null,
         expectedVersion: order.version,
       },
       {
@@ -471,25 +512,29 @@ function EditForm({
           {errors.duration ? <InlineAlert message={errors.duration} /> : null}
         </View>
 
-        {/* Trip type */}
-        <View style={{ gap: spacing.sm }}>
-          <Text style={{ ...type.subheadStrong, color: colors.text, ...rtlText }}>
-            نوع الرحلة
-          </Text>
-          <Segmented
-            accessibilityLabel="نوع الرحلة"
-            options={[
-              { value: "one_way", label: tripTypeLabel.one_way },
-              { value: "round_trip", label: tripTypeLabel.round_trip },
-            ]}
-            value={tripType}
-            onChange={(next) => {
-              const value = next as TripType;
-              setTripType(value);
-              if (value === "round_trip") setReturnDriverId(null);
-            }}
-          />
-        </View>
+        {/* A single-specialist visit keeps the compact trip-type control. With
+            two specialists, the two concrete return-driver choices below are
+            clearer and derive this value without losing either fare. */}
+        {!secondSpecialistId ? (
+          <View style={{ gap: spacing.sm }}>
+            <Text style={{ ...type.subheadStrong, color: colors.text, ...rtlText }}>
+              نوع الرحلة
+            </Text>
+            <Segmented
+              accessibilityLabel="نوع الرحلة"
+              options={[
+                { value: "one_way", label: tripTypeLabel.one_way },
+                { value: "round_trip", label: tripTypeLabel.round_trip },
+              ]}
+              value={tripType}
+              onChange={(next) => {
+                const value = next as TripType;
+                setTripType(value);
+                if (value === "round_trip") setReturnDriverId(null);
+              }}
+            />
+          </View>
+        ) : null}
 
         <RosterPicker
           label="الأخصائية"
@@ -506,7 +551,10 @@ function EditForm({
             label="أخصائية ثانية (اختياري)"
             options={options.specialists.filter((person) => person.id !== specialistId)}
             value={secondSpecialistId}
-            onChange={setSecondSpecialistId}
+            onChange={(value) => {
+              setSecondSpecialistId(value);
+              if (!value) setSecondReturnDriverId(null);
+            }}
             allowEmpty
           />
           <Text selectable style={{ ...type.caption, color: colors.textTertiary, ...rtlText }}>
@@ -533,10 +581,37 @@ function EditForm({
           label="سائق الذهاب"
           options={options.drivers}
           value={driverId}
-          onChange={setDriverId}
+          onChange={(value) => {
+            setDriverId(value);
+            if (tripType === "round_trip" && value === secondReturnDriverId) {
+              setSecondReturnDriverId(null);
+            }
+          }}
           allowEmpty
         />
-        {tripType === "one_way" ? (
+        {secondSpecialistId ? (
+          <View style={{ gap: spacing.md }}>
+            <Text selectable style={{ ...type.subheadStrong, color: colors.text, ...rtlText }}>
+              سائق العودة لكل أخصائية
+            </Text>
+            <RosterPicker
+              label={`عودة ${primarySpecialistName}`}
+              options={options.drivers}
+              value={primaryReturnDriverId}
+              onChange={setPrimaryReturnDriver}
+              allowEmpty
+            />
+            <RosterPicker
+              label={`عودة ${secondSpecialistName}`}
+              options={options.drivers}
+              value={effectiveSecondReturnDriverId}
+              onChange={setSecondSpecialistReturnDriver}
+            />
+            <Text selectable style={{ ...type.caption, color: colors.textTertiary, ...rtlText }}>
+              يمكن لسائق الذهاب أن يعود بإحداهما، واختيار سائق مختلف للأخرى يُحسب له مشوار عودة مستقل.
+            </Text>
+          </View>
+        ) : tripType === "one_way" ? (
           <View style={{ gap: spacing.xs }}>
             <RosterPicker
               label="سائق العودة (اختياري)"

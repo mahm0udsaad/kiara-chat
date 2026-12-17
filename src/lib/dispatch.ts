@@ -100,8 +100,11 @@ const ORDER_COLS_WITH_DOOR = `${ORDER_COLS_WITH_NOTES}, door_photo_path`;
 const ORDER_COLS_WITH_SECOND_SPECIALIST = `${ORDER_COLS_WITH_DOOR}, second_specialist_id`;
 /** Adds the optional return-only driver and their independent fare. */
 const ORDER_COLS_WITH_RETURN_DRIVER = `${ORDER_COLS_WITH_SECOND_SPECIALIST}, return_driver_id, return_price`;
+/** Adds an independent return override for the second specialist. */
+const ORDER_COLS_WITH_SECOND_RETURN_DRIVER = `${ORDER_COLS_WITH_RETURN_DRIVER}, second_return_driver_id, second_return_price`;
 /** Adds the district that prices the trip. Falls back until 20261006140000 runs. */
-const ORDER_COLS_WITH_DISTRICT = `${ORDER_COLS_WITH_RETURN_DRIVER}, district_id`;
+const ORDER_COLS_WITH_DISTRICT = `${ORDER_COLS_WITH_SECOND_RETURN_DRIVER}, district_id`;
+const ORDER_COLS_WITH_DISTRICT_BEFORE_SECOND_RETURN = `${ORDER_COLS_WITH_RETURN_DRIVER}, district_id`;
 const operationalOrderScore = (row: Partial<DriverOrder>) =>
   (row.status === "sent" ? 8 : 0) +
   (row.driver_id ? 4 : 0) +
@@ -119,6 +122,11 @@ const missingReturnDriver = (err: { message: string } | null) =>
   Boolean(
     err?.message.includes("return_driver_id") ||
       err?.message.includes("return_price"),
+  );
+const missingSecondReturnDriver = (err: { message: string } | null) =>
+  Boolean(
+    err?.message.includes("second_return_driver_id") ||
+      err?.message.includes("second_return_price"),
   );
 const missingDistrict = (err: { message: string } | null) =>
   Boolean(err?.message.includes("district_id"));
@@ -2049,6 +2057,9 @@ async function readOrders(
   build: (cols: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
 ): Promise<DriverOrderRow[]> {
   let { data, error } = await build(ORDER_COLS_WITH_DISTRICT);
+  if (error && missingSecondReturnDriver(error)) {
+    ({ data, error } = await build(ORDER_COLS_WITH_DISTRICT_BEFORE_SECOND_RETURN));
+  }
   if (error && missingDistrict(error)) {
     ({ data, error } = await build(ORDER_COLS_WITH_RETURN_DRIVER));
   }
@@ -2142,9 +2153,11 @@ export interface OrderPatch {
   secondSpecialistId?: string | null;
   driverId?: string | null;
   returnDriverId?: string | null;
+  secondReturnDriverId?: string | null;
   /** Owner/manager-only — the routes gate this before calling. */
   price?: number | null;
   returnPrice?: number | null;
+  secondReturnPrice?: number | null;
   /** Storage path set only by the authenticated door-photo upload route. */
   doorPhotoPath?: string | null;
   /**
@@ -2214,7 +2227,11 @@ export async function updateDriverOrder(
   // nothing the driver or specialist does.
   if (
     Object.keys(patch).every(
-      (key) => key === "price" || key === "returnPrice" || key === "districtId",
+      (key) =>
+        key === "price" ||
+        key === "returnPrice" ||
+        key === "secondReturnPrice" ||
+        key === "districtId",
     )
   ) {
     return row;
@@ -2234,6 +2251,7 @@ export async function updateDriverOrder(
   const specialistId = row.specialist_id;
   const driverId = row.driver_id;
   const returnDriverId = row.return_driver_id ?? null;
+  const secondReturnDriverId = row.second_return_driver_id ?? null;
   // Only a sent order has anyone to tell: before dispatch the colleague is
   // simply preselected, and the dispatch preview sends her the order itself.
   const alreadySent = row.status === "sent" || row.dispatch_state === "sent";
@@ -2304,6 +2322,7 @@ export async function updateDriverOrder(
     secondSpecialistId: addedSpecialistId ? null : row.second_specialist_id,
     driverId,
     returnDriverId,
+    secondReturnDriverId,
     specialistCopy: specialistCopy
       ? { title: specialistCopy.pushTitle, body: specialistCopy.pushBody }
       : undefined,
@@ -2343,6 +2362,25 @@ export async function updateDriverOrder(
             await ordersNumber.sendText(
               res.data.phone,
               `🚗 *رحلة عودة جديدة*\n\nستعيد الأخصائية من منزل ${nameStr} بعد انتهاء الخدمة.\n🕒 موعد الزيارة: ${arrival}\n📍 الموقع: ${location}`,
+            );
+          }
+        }
+
+        if (
+          secondReturnDriverId &&
+          secondReturnDriverId !== driverId &&
+          secondReturnDriverId !== returnDriverId
+        ) {
+          const res = await admin
+            .from("drivers")
+            .select("phone")
+            .eq("id", secondReturnDriverId)
+            .eq("restaurant_id", KIARA_RESTAURANT_ID)
+            .maybeSingle();
+          if (res.data?.phone) {
+            await ordersNumber.sendText(
+              res.data.phone,
+              `🚗 *رحلة عودة جديدة*\n\nستعيد الأخصائية الثانية من منزل ${nameStr} بعد انتهاء الخدمة.\n🕒 موعد الزيارة: ${arrival}\n📍 الموقع: ${location}`,
             );
           }
         }
@@ -2409,7 +2447,7 @@ export async function cancelDriverOrder(
     })
     .eq("id", id)
     .eq("restaurant_id", KIARA_RESTAURANT_ID)
-    .select(ORDER_COLS_WITH_RETURN_DRIVER)
+    .select("*")
     .single();
 
   if (updateError || !updated) {
@@ -2469,6 +2507,8 @@ export async function cancelDriverOrder(
     specialistId,
     secondSpecialistId: row.second_specialist_id,
     driverId,
+    returnDriverId: row.return_driver_id,
+    secondReturnDriverId: row.second_return_driver_id,
     specialistCopy: specialistCopy
       ? { title: specialistCopy.pushTitle, body: specialistCopy.pushBody }
       : undefined,
@@ -2662,7 +2702,11 @@ async function withNames(
     rosterNames(
       supabase,
       "drivers",
-      uniq(orders.flatMap((o) => [o.driver_id, o.return_driver_id])),
+      uniq(orders.flatMap((o) => [
+        o.driver_id,
+        o.return_driver_id,
+        o.second_return_driver_id,
+      ])),
     ),
     customerDetails(supabase, uniq(orders.map((o) => o.conversation_id))),
     teamMemberNames(supabase, uniq(orders.map((o) => o.updated_by))),
@@ -2720,6 +2764,9 @@ async function withNames(
     const returnDriver = o.return_driver_id
       ? drivers.get(o.return_driver_id)
       : undefined;
+    const secondReturnDriver = o.second_return_driver_id
+      ? drivers.get(o.second_return_driver_id)
+      : undefined;
     const customer = customers.get(o.conversation_id);
     return {
       ...o,
@@ -2730,6 +2777,8 @@ async function withNames(
       driver_phone: driver?.phone ?? null,
       return_driver_name: returnDriver?.fullName ?? null,
       return_driver_phone: returnDriver?.phone ?? null,
+      second_return_driver_name: secondReturnDriver?.fullName ?? null,
+      second_return_driver_phone: secondReturnDriver?.phone ?? null,
       district_name: (o.district_id && districts.get(o.district_id)) || null,
       customer_name: customer?.name ?? null,
       updated_by_name: (o.updated_by && editors.get(o.updated_by)) || null,

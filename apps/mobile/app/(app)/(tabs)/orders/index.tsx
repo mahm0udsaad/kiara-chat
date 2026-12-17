@@ -673,6 +673,13 @@ const VisitCard = memo(function VisitCard({
             {order?.return_driver_name ? (
               <Badge label={`عودة: ${order.return_driver_name}`} tone="brand" icon="car" />
             ) : null}
+            {order?.second_return_driver_name ? (
+              <Badge
+                label={`عودة ${order.second_specialist_name ?? "الأخصائية الثانية"}: ${order.second_return_driver_name}`}
+                tone="brand"
+                icon="car"
+              />
+            ) : null}
             {order?.dispatch_state === "processing" ? (
               <Badge label="جاري الإرسال" tone="info" icon="clock" />
             ) : null}

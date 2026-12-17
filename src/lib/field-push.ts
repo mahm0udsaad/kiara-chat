@@ -397,6 +397,7 @@ export async function notifyNextFieldStep(input: {
   secondSpecialistId?: string | null;
   driverId: string | null;
   returnDriverId?: string | null;
+  secondReturnDriverId?: string | null;
   tripType?: "one_way" | "round_trip";
   progress: FieldOrderProgress;
 }): Promise<FieldPushDeliverySummary> {
@@ -406,11 +407,11 @@ export async function notifyNextFieldStep(input: {
         (value): value is string => Boolean(value),
       )
     : next.action === "driver_return"
-      ? input.returnDriverId
-        ? [input.returnDriverId]
-        : input.tripType === "round_trip" && input.driverId
-          ? [input.driverId]
-          : []
+      ? [...new Set([
+          input.returnDriverId ??
+            (input.tripType === "round_trip" ? input.driverId : null),
+          input.secondReturnDriverId,
+        ].filter((value): value is string => Boolean(value)))]
       : input.driverId ? [input.driverId] : [];
   if (!next.role || !next.label || !rosterIds.length) return sendExpoMessages([]);
   const [tokens, languages] = await Promise.all([
@@ -534,6 +535,7 @@ export async function notifyFieldOrderUpdated(input: {
   secondSpecialistId?: string | null;
   driverId: string | null;
   returnDriverId?: string | null;
+  secondReturnDriverId?: string | null;
   changesSummary?: string;
   /**
    * Copy already localised to the specialist's language. When omitted the
@@ -545,7 +547,11 @@ export async function notifyFieldOrderUpdated(input: {
   const specialistIds = [input.specialistId, input.secondSpecialistId].filter(
     (value): value is string => Boolean(value),
   );
-  const driverIds = [...new Set([input.driverId, input.returnDriverId].filter(
+  const driverIds = [...new Set([
+    input.driverId,
+    input.returnDriverId,
+    input.secondReturnDriverId,
+  ].filter(
     (value): value is string => Boolean(value),
   ))];
   const [specialistTokens, driverTokens] = await Promise.all([
@@ -566,9 +572,11 @@ export async function notifyFieldOrderUpdated(input: {
     ...driverIds.flatMap((driverId) =>
       (driverTokens.get(driverId) ?? []).map((to) =>
         fieldMessage(to, {
-          title: driverId === input.returnDriverId ? "رحلة عودة جديدة لك" : "تعديل في رحلتك",
+          title: driverId === input.returnDriverId || driverId === input.secondReturnDriverId
+            ? "رحلة عودة جديدة لك"
+            : "تعديل في رحلتك",
           body:
-            driverId === input.returnDriverId
+            driverId === input.returnDriverId || driverId === input.secondReturnDriverId
               ? `ستعيد الأخصائية من منزل ${name}. افتح الطلب عند انتهاء الخدمة.`
               : bodyText,
           data,
@@ -586,6 +594,7 @@ export async function notifyFieldOrderCancelled(input: {
   secondSpecialistId?: string | null;
   driverId: string | null;
   returnDriverId?: string | null;
+  secondReturnDriverId?: string | null;
   /**
    * Copy already localised to the specialist's language. When omitted the
    * specialist is addressed in Arabic like the driver. The driver copy is
@@ -597,7 +606,11 @@ export async function notifyFieldOrderCancelled(input: {
   const specialistIds = [input.specialistId, input.secondSpecialistId].filter(
     (value): value is string => Boolean(value),
   );
-  const driverIds = [...new Set([input.driverId, input.returnDriverId].filter(
+  const driverIds = [...new Set([
+    input.driverId,
+    input.returnDriverId,
+    input.secondReturnDriverId,
+  ].filter(
     (value): value is string => Boolean(value),
   ))];
   const [specialistTokens, driverTokens] = await Promise.all([
