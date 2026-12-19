@@ -94,11 +94,10 @@ export default function WebTabsLayout() {
           borderRadius: radius.lg,
         },
         tabBarStyle: {
-          position: "absolute",
-          left: (width - tabBarWidth) / 2,
-          bottom: spacing.md,
+          alignSelf: "center",
           width: tabBarWidth,
           height: 72,
+          marginBottom: spacing.md,
           paddingTop: spacing.xs,
           paddingBottom: spacing.xs,
           backgroundColor: colors.surface,
