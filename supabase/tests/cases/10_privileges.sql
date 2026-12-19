@@ -76,8 +76,8 @@ begin
       where n.nspname = 'public'
         and (p.proname like 'kiara_command_%'
           or p.proname in ('kiara_claim_outbox_event', 'kiara_apply_rekaz_snapshot'))
-    ) = 11,
-    'all eleven command functions exist'
+    ) = 12,
+    'all twelve command functions exist'
   );
 end
 $$;

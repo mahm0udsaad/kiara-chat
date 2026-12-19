@@ -4,6 +4,7 @@ import type {
   DriverTripSteps,
   OperationsEvent,
   OperationsRole,
+  ReturnWait,
   ServiceTiming,
 } from "@/types/api";
 
@@ -43,6 +44,7 @@ export type OperationsVisit = {
   lateReasonNote: string | null;
   driverLeg: "outbound" | "return" | null;
   driverSteps: DriverTripSteps | null;
+  returnWaits: ReturnWait[];
   serviceTiming: ServiceTiming | null;
 };
 
@@ -113,6 +115,7 @@ export function groupOperationsVisits(events: OperationsEvent[]): OperationsVisi
         lateReasonNote: rows.find((event) => event.lateReasonNote)?.lateReasonNote ?? null,
         driverLeg: first.driverLeg ?? null,
         driverSteps: rows.find((event) => event.driverSteps)?.driverSteps ?? null,
+        returnWaits: rows.flatMap((event) => event.returnWaits ?? []),
         serviceTiming: rows.find((event) => event.serviceTiming)?.serviceTiming ?? null,
       };
     })
@@ -155,12 +158,25 @@ export function driverStepVerdict(step: DriverStep): {
   return { label: "لم يحن موعده", tone: "neutral" };
 }
 
-export type DriverTripFilter = "all" | "open" | "done" | "late_client";
+/** How long she waited for the return driver. A tap never made is not lateness. */
+export function returnWaitVerdict(wait: ReturnWait): {
+  label: string;
+  tone: "success" | "danger" | "neutral";
+} {
+  if (wait.status === "missing") return { label: "لم يُسجَّل", tone: "neutral" };
+  if (wait.status === "waiting") return { label: "بانتظار الركوب", tone: "neutral" };
+  const waited = `انتظرت ${delayLabel(wait.waitMinutes ?? 0)}`;
+  if (wait.status === "late") return { label: waited, tone: "danger" };
+  return { label: waited, tone: wait.status === "on_time" ? "success" : "neutral" };
+}
+
+export type DriverTripFilter = "all" | "open" | "done" | "late_client" | "late_return";
 
 export function matchesDriverTripFilter(visit: OperationsVisit, filter: DriverTripFilter) {
   if (filter === "open") return !visit.completed;
   if (filter === "done") return visit.completed;
   if (filter === "late_client") return visit.driverSteps?.client.status === "late";
+  if (filter === "late_return") return visit.returnWaits.some((wait) => wait.status === "late");
   return true;
 }
 

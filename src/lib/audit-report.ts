@@ -103,6 +103,7 @@ const FIELD_STEP_LABEL: Record<string, string> = {
   start_service: "بدأت الخدمة عند العميلة",
   complete_order: "أُنهيت الخدمة",
   driver_return: "انتهت الرحلة والعودة",
+  confirm_return_pickup: "ركبت الأخصائية مع سائق العودة",
   cancelled_by_driver: "ألغى السائق الطلب",
   reminder_sent: "أُرسل تذكير",
 };

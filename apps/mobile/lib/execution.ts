@@ -289,6 +289,66 @@ export function executionStateOf(
   };
 }
 
+/** One specialist's ride home, as the office reads it on the order. */
+export type ReturnPickup = {
+  specialistName: string | null;
+  driverName: string | null;
+  at: string | null;
+  /** Minutes from the end of the service; null when she never tapped. */
+  waitMinutes: number | null;
+};
+
+/**
+ * Who was taken home, by whom, and how long each waited after the service.
+ *
+ * Beside the chain rather than in it: a visit is complete without these taps.
+ * Empty until the service ends, when nobody takes her home, and from a server
+ * that predates the step. The driver follows the same rule as the server's
+ * `returnRideOf`.
+ */
+export function returnPickupsOf(
+  order: Pick<
+    OrderSummary,
+    | "field_progress" | "trip_type" | "driver_id" | "driver_name"
+    | "specialist_id" | "specialist_name" | "second_specialist_id" | "second_specialist_name"
+    | "return_driver_id" | "return_driver_name"
+    | "second_return_driver_id" | "second_return_driver_name"
+  >,
+): ReturnPickup[] {
+  const progress = order.field_progress;
+  if (!progress?.completedAt || progress.specialistReturnPickupAt === undefined) return [];
+  const endedMs = Date.parse(progress.completedAt);
+  const shared = order.return_driver_id
+    ? { name: order.return_driver_name ?? null }
+    : order.trip_type === "round_trip" && order.driver_id
+      ? { name: order.driver_name ?? null }
+      : null;
+  const second = order.second_return_driver_id
+    ? { name: order.second_return_driver_name ?? null }
+    : shared;
+  const pickup = (
+    specialistName: string | null | undefined,
+    ride: { name: string | null } | null,
+    at: string | null | undefined,
+  ): ReturnPickup[] =>
+    ride
+      ? [{
+          specialistName: specialistName ?? null,
+          driverName: ride.name,
+          at: at ?? null,
+          waitMinutes: at ? Math.max(0, Math.floor((Date.parse(at) - endedMs) / 60_000)) : null,
+        }]
+      : [];
+  return [
+    ...(order.specialist_id
+      ? pickup(order.specialist_name, shared, progress.specialistReturnPickupAt)
+      : []),
+    ...(order.second_specialist_id
+      ? pickup(order.second_specialist_name, second, progress.secondSpecialistReturnPickupAt)
+      : []),
+  ];
+}
+
 /**
  * Is this order late enough to say so out loud?
  *

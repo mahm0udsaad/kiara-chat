@@ -252,6 +252,25 @@ export async function fieldOrderStepCommand(input: {
   });
 }
 
+/** No expected version: see `20261219150000_specialist_return_pickup.sql`. */
+export async function confirmReturnPickupCommand(input: {
+  restaurantId: string;
+  orderId: string;
+  idempotencyKey: string;
+  actorUserId: string;
+  fieldStaffAccountId: string;
+  specialistId: string;
+}): Promise<Record<string, unknown>> {
+  return rpc("kiara_command_confirm_return_pickup", {
+    p_restaurant_id: input.restaurantId,
+    p_order_id: input.orderId,
+    p_idempotency_key: input.idempotencyKey,
+    p_actor_user_id: input.actorUserId,
+    p_field_staff_account_id: input.fieldStaffAccountId,
+    p_specialist_id: input.specialistId,
+  });
+}
+
 export async function cancelAcceptedFieldOrderCommand(input: {
   restaurantId: string;
   orderId: string;

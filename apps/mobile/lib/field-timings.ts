@@ -16,6 +16,8 @@ export type FieldLegKey =
   | "pickup_to_client"
   | "client_to_service"
   | "service"
+  | "service_to_return_pickup"
+  | "service_to_second_return_pickup"
   | "service_to_return";
 
 export interface FieldLeg {
@@ -65,6 +67,18 @@ const LEGS: {
     label: "مدة الخدمة الفعلية",
     from: (p) => p.serviceStartedAt,
     to: (p) => p.completedAt,
+  },
+  {
+    key: "service_to_return_pickup",
+    label: "انتظار الأخصائية لسائق العودة",
+    from: (p) => p.completedAt,
+    to: (p) => p.specialistReturnPickupAt ?? null,
+  },
+  {
+    key: "service_to_second_return_pickup",
+    label: "انتظار الأخصائية الثانية لسائق العودة",
+    from: (p) => p.completedAt,
+    to: (p) => p.secondSpecialistReturnPickupAt ?? null,
   },
   {
     key: "service_to_return",

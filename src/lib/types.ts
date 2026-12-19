@@ -166,6 +166,12 @@ export interface FieldOrderProgressState {
   /** Optional close-out context shown to the owner in reports. */
   completionNote: string | null;
   driverReturnedAt: string | null;
+  /**
+   * «لقد ركبت مع السواق»: each specialist in the car that takes her home.
+   * Evidence beside the chain, not a link in it: nothing waits for these.
+   */
+  specialistReturnPickupAt: string | null;
+  secondSpecialistReturnPickupAt: string | null;
   lastActivityAt: string;
   lastReminderAt: string | null;
   version: number;

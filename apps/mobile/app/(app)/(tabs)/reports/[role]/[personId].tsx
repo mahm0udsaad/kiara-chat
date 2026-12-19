@@ -208,6 +208,8 @@ export default function EmployeeReportScreen() {
   const events = (report.data?.events[role] ?? []).filter((event) => event.personIds.includes(personId));
   const visits = groupOperationsVisits(events);
   const lateness = role === "driver" ? person?.lateness ?? null : null;
+  const returnWait = role === "driver" ? person?.returnWait ?? null : null;
+  const returnWaitMinutes = report.data?.driverStepRules?.returnWaitMinutes ?? null;
   const serviceTiming = role === "specialist" ? person?.serviceTiming ?? null : null;
   const toleranceMinutes = report.data?.serviceToleranceMinutes ?? 0;
   const count = (filter: DriverTripFilter) =>
@@ -216,6 +218,9 @@ export default function EmployeeReportScreen() {
     { value: "all", label: "الكل", count: visits.length },
     { value: "open", label: "لم تكتمل", count: count("open") },
     { value: "late_client", label: "وصل متأخراً", count: count("late_client") },
+    ...(returnWaitMinutes !== null
+      ? [{ value: "late_return" as const, label: "تأخر في العودة", count: count("late_return") }]
+      : []),
     { value: "done", label: "مكتملة", count: count("done") },
   ];
   const tripLogDays = visitsByDay(
@@ -382,6 +387,30 @@ export default function EmployeeReportScreen() {
                 <LatenessRow title="وصل للعميلة" summary={lateness.client} />
                 <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.textTertiary }}>
                   يُحسب من وقت الحجز تماماً: ضغط السائق «وصلت للعميلة» بعده ولو بدقيقة تأخير.
+                </Text>
+              </Card>
+            ) : null}
+
+            {returnWait?.recorded ? (
+              <Card>
+                <Text style={{ ...type.headline, ...rtlText, color: colors.text }}>انتظار الأخصائية لسائق العودة</Text>
+                <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: spacing.sm }}>
+                  {returnWait.late !== null ? (
+                    <Metric
+                      icon="exclamationmark.circle"
+                      label="تأخر في العودة"
+                      value={`${reportInteger.format(returnWait.late)} من ${reportInteger.format(returnWait.recorded)}`}
+                    />
+                  ) : null}
+                  <Metric icon="clock" label="الانتظار المعتاد" value={delayLabel(returnWait.medianWaitMinutes ?? 0)} />
+                  <Metric icon="clock" label="أطول انتظار" value={delayLabel(returnWait.longestWaitMinutes ?? 0)} />
+                </View>
+                <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.textTertiary }}>
+                  من «إنهاء الخدمة» حتى ضغط الأخصائية «لقد ركبت مع السواق».
+                  {returnWaitMinutes !== null ? ` يُحسب تأخيراً بعد ${reportInteger.format(returnWaitMinutes)} دقيقة.` : ""}
+                  {returnWait.missing
+                    ? ` ${reportInteger.format(returnWait.missing)} مشوار عودة لم تُسجِّل فيه الركوب، ولا يُحسب تأخيراً.`
+                    : ""}
                 </Text>
               </Card>
             ) : null}

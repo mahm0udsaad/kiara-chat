@@ -560,7 +560,7 @@ function orderStepWatcherIds(): string[] {
     .filter(Boolean);
 }
 
-/** The seven steps, in the words the office uses for them. */
+/** Each step, in the words the office uses for them. */
 const ORDER_STEP_COPY: Record<
   FieldOrderAction,
   (input: { driver: string; specialist: string }) => string
@@ -575,6 +575,8 @@ const ORDER_STEP_COPY: Record<
   start_service: ({ specialist }) => `${specialist} بدأت الخدمة عند العميلة.`,
   complete_order: ({ specialist }) => `${specialist} أنهت الخدمة.`,
   driver_return: ({ driver }) => `${driver} أنهى الرحلة وعاد.`,
+  confirm_return_pickup: ({ driver, specialist }) =>
+    `${specialist} ركبت مع ${driver} للعودة.`,
 };
 
 /**

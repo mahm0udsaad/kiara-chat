@@ -1,6 +1,6 @@
 import { OrderServiceChanges } from "@/components/order-service-changes";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,6 +20,7 @@ import { hitSize, radius, rtlText, spacing, type } from "@/constants/theme";
 import {
   executionIsStalled,
   executionStateOf,
+  returnPickupsOf,
   ROLE_LABEL,
   stalledLabel,
   type ExecutionStep,
@@ -584,6 +585,21 @@ export default function OrderDetailScreen() {
               value={executionLabel(order.specialist_session, "الجلسة")}
               tone={order.specialist_session?.started_at ? "default" : "muted"}
             />
+            {returnPickupsOf(order).map((ride, index) => (
+              <Fragment key={index}>
+                <Divider inset={46} />
+                <DetailRow
+                  icon="car"
+                  label={`ركوب ${ride.specialistName ?? "الأخصائية"} للعودة${ride.driverName ? ` مع ${ride.driverName}` : ""}`}
+                  value={
+                    ride.at
+                      ? `${formatters.dateTime.format(new Date(ride.at))} · انتظرت ${durationLabel(ride.waitMinutes ?? 0)}`
+                      : "لم يُسجَّل"
+                  }
+                  tone={ride.at ? "default" : "muted"}
+                />
+              </Fragment>
+            ))}
           </Card>
         </View>
 

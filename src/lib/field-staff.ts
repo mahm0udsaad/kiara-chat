@@ -7,10 +7,12 @@ import { WHATSAPP_MEDIA_BUCKET } from "@/lib/storage-media";
 import { normalizePhone } from "@/lib/phone";
 import {
   cancelAcceptedFieldOrderCommand,
+  confirmReturnPickupCommand,
   fieldOrderStepCommand,
   type FieldLocationEvidence,
 } from "@/lib/operational-commands";
 import type { DriverOrderStatus, FieldOrderProgressState, TripType } from "@/lib/types";
+import { returnPickupOpen, returnRideOf } from "@/lib/return-pickup";
 import { getOrderPunctuality, isTripTrackingActive, type PunctualitySummary } from "@/lib/punctuality";
 
 export type FieldStaffRole = "specialist" | "driver";
@@ -21,7 +23,9 @@ export type FieldOrderAction =
   | "driver_client_arrived"
   | "start_service"
   | "complete_order"
-  | "driver_return";
+  | "driver_return"
+  /** Hers, after the chain: see {@link FieldOrder.returnPickup}. */
+  | "confirm_return_pickup";
 
 export type FieldOrderListView = "today" | "upcoming" | "previous" | "done";
 
@@ -76,6 +80,18 @@ export interface FieldOrder {
   nextAction: FieldOrderAction | null;
   nextActionLabel: string | null;
   canAct: boolean;
+  /**
+   * The specialist's last tap, «لقد ركبت مع السواق», when somebody takes her
+   * home. Null for drivers, for a one-way visit with no return driver, and once
+   * the time to record it has passed. Kept apart from `nextAction` because an
+   * installed app that does not know an action crashes when it is tapped; it
+   * ignores this field instead.
+   */
+  returnPickup: {
+    at: string | null;
+    canAct: boolean;
+    driverName: string | null;
+  } | null;
   /** Available only to the assigned driver after acceptance and before pickup. */
   canCancel: boolean;
   /**
@@ -363,6 +379,10 @@ function progressOf(row: Record<string, unknown> | null | undefined): FieldOrder
           : null,
     completionNote: (row?.completion_note as string | null) ?? null,
     driverReturnedAt: (row?.driver_returned_at as string | null) ?? null,
+    specialistReturnPickupAt:
+      (row?.specialist_return_pickup_at as string | null) ?? null,
+    secondSpecialistReturnPickupAt:
+      (row?.second_specialist_return_pickup_at as string | null) ?? null,
     lastActivityAt: (row?.last_activity_at as string | null) ?? now,
     lastReminderAt: (row?.last_reminder_at as string | null) ?? null,
     version: Number(row?.version ?? 1),
@@ -450,6 +470,46 @@ function nextFieldActionForViewer(
     };
   }
   return { action: null, label: null, canAct: false };
+}
+
+/**
+ * Her return ride, as her own screen needs it. Reads the stamp for the place
+ * she holds on the order, so two specialists never see each other's tap.
+ */
+function returnPickupForViewer(
+  progress: FieldOrderProgress,
+  progressRow: Record<string, unknown> | undefined,
+  row: Record<string, unknown>,
+  session: FieldStaffSession,
+  driverNames: Map<string, string>,
+): FieldOrder["returnPickup"] {
+  // The column is absent until the migration runs; offering the step before
+  // then would only show her an error.
+  if (
+    session.role !== "specialist" ||
+    !progressRow ||
+    !("specialist_return_pickup_at" in progressRow)
+  ) {
+    return null;
+  }
+  const isFirst = row.specialist_id === session.rosterId;
+  const ride = returnRideOf(
+    {
+      trip_type: row.trip_type as TripType,
+      driver_id: (row.driver_id as string | null) ?? null,
+      return_driver_id: (row.return_driver_id as string | null) ?? null,
+      second_return_driver_id: (row.second_return_driver_id as string | null) ?? null,
+    },
+    isFirst ? "first" : "second",
+  );
+  if (!ride) return null;
+  const at = isFirst
+    ? progress.specialistReturnPickupAt
+    : progress.secondSpecialistReturnPickupAt;
+  const canAct = returnPickupOpen(progress.completedAt, at, Date.now());
+  // Never tapped and too late to: leave the finished visit as it always looked.
+  if (progress.completedAt && !at && !canAct) return null;
+  return { at, canAct, driverName: driverNames.get(ride.driverId) ?? null };
 }
 
 /** Long enough to open the order, play the note and study the photo. */
@@ -700,6 +760,15 @@ async function loadOrdersForSession(
       nextAction: cancelled ? null : next.action,
       nextActionLabel: cancelled ? null : next.label,
       canAct: !cancelled && next.canAct,
+      returnPickup: cancelled
+        ? null
+        : returnPickupForViewer(
+            progress,
+            progressRows.get(row.id as string),
+            row,
+            session,
+            drivers,
+          ),
       canCancel:
         !cancelled &&
         session.role === "driver" &&
@@ -765,6 +834,9 @@ export async function updateFieldOrder(
 ): Promise<FieldOrder> {
   const currentOrder = await getFieldOrder(session, orderId);
   if (!currentOrder) throw new Error("الطلب غير موجود أو غير مخصص لك");
+  if (action === "confirm_return_pickup") {
+    return confirmReturnPickup(session, currentOrder, command.idempotencyKey);
+  }
   const expectedAction = currentOrder.nextAction;
   if (
     action === "start_service" &&
@@ -833,6 +905,32 @@ export async function updateFieldOrder(
   return updated;
 }
 
+/**
+ * Her tap in the return car. Outside the step chain on purpose: it checks no
+ * version, so a driver closing his trip at the same moment cannot refuse it,
+ * and it changes nothing on the conversation — the visit was already complete.
+ */
+async function confirmReturnPickup(
+  session: FieldStaffSession,
+  order: FieldOrder,
+  idempotencyKey: string,
+): Promise<FieldOrder> {
+  // The first tap landed but its answer never reached the phone.
+  if (order.returnPickup?.at) return order;
+  if (!order.returnPickup?.canAct) throw new Error("هذه الخطوة غير متاحة الآن");
+  await confirmReturnPickupCommand({
+    restaurantId: KIARA_RESTAURANT_ID,
+    orderId: order.id,
+    idempotencyKey,
+    actorUserId: session.userId,
+    fieldStaffAccountId: session.accountId,
+    specialistId: session.rosterId,
+  });
+  const updated = await getFieldOrder(session, order.id);
+  if (!updated) throw new Error("تعذّر تحميل الطلب بعد التحديث");
+  return updated;
+}
+
 export async function cancelAcceptedFieldOrder(
   session: FieldStaffSession,
   orderId: string,
@@ -867,7 +965,7 @@ export async function cancelAcceptedFieldOrder(
 
 async function mirrorFieldProgressToConversation(
   orderId: string,
-  action: FieldOrderAction,
+  action: Exclude<FieldOrderAction, "confirm_return_pickup">,
   at: string
 ): Promise<void> {
   const admin = getAdminSupabaseClient();

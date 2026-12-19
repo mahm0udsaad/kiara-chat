@@ -533,6 +533,8 @@ export type OperationsPerson = {
   completedMinutes: number;
   /** A driver's two arrival steps over the range; absent from an older server. */
   lateness?: DriverLateness | null;
+  /** How long specialists waited for this driver to take them home; absent from an older server. */
+  returnWait?: ReturnWaitSummary | null;
   /** A specialist's timed services against their booked length; absent from an older server. */
   serviceTiming?: SpecialistServiceTiming | null;
   /** A driver's kilometres from the orders' distance bands; absent from an older server. */
@@ -605,6 +607,26 @@ export type DriverLateness = {
   client: DriverStepSummary;
 };
 
+/** One specialist's wait from the end of her service to the return car. */
+export type ReturnWait = {
+  specialistId: string;
+  specialistName: string | null;
+  serviceEndedAt: string;
+  pickedUpAt: string | null;
+  waitMinutes: number | null;
+  /** "recorded": no allowed wait is set; "missing": never tapped, not lateness. */
+  status: "on_time" | "late" | "recorded" | "waiting" | "missing";
+};
+
+export type ReturnWaitSummary = {
+  recorded: number;
+  missing: number;
+  /** Null while no allowed wait is set. */
+  late: number | null;
+  medianWaitMinutes: number | null;
+  longestWaitMinutes: number | null;
+};
+
 export type OperationsEvent = {
   id: string;
   visitKey: string;
@@ -630,6 +652,8 @@ export type OperationsEvent = {
   driverLeg?: "outbound" | "return" | null;
   /** «وصلت للأخصائية» and «وصلت للعميلة» on a dispatched outbound leg. */
   driverSteps?: DriverTripSteps | null;
+  /** The specialists this leg takes home; absent from an older server. */
+  returnWaits?: ReturnWait[];
   /** The visit's service as the specialist timed it, on her events only. */
   serviceTiming?: ServiceTiming | null;
 };
@@ -651,7 +675,11 @@ export type OperationsReport = {
     uncertain: number;
     missingReason: number;
   };
-  driverStepRules?: { specialistLeadMinutes: number; graceMinutes: number };
+  driverStepRules?: {
+    specialistLeadMinutes: number;
+    graceMinutes: number;
+    returnWaitMinutes?: number | null;
+  };
   serviceToleranceMinutes?: number;
 };
 
@@ -1303,7 +1331,9 @@ export type FieldOrderAction =
   | "driver_client_arrived"
   | "start_service"
   | "complete_order"
-  | "driver_return";
+  | "driver_return"
+  /** The specialist's own, after the chain: see {@link FieldOrder.returnPickup}. */
+  | "confirm_return_pickup";
 
 export type FieldOrderListView = "today" | "upcoming" | "previous" | "done";
 
@@ -1317,6 +1347,9 @@ export type FieldOrderProgress = {
   completionOutcome: "done" | "not_done" | null;
   completionNote: string | null;
   driverReturnedAt: string | null;
+  /** Each specialist in the car that takes her home; absent from an older server. */
+  specialistReturnPickupAt?: string | null;
+  secondSpecialistReturnPickupAt?: string | null;
   lastActivityAt: string;
   lastReminderAt: string | null;
   version: number;
@@ -1408,6 +1441,12 @@ export type FieldOrder = {
   nextAction: FieldOrderAction | null;
   nextActionLabel: string | null;
   canAct: boolean;
+  /**
+   * The specialist's last tap, once the driver taking her home has her. Null
+   * when nobody does, or the time to record it has passed; absent from an
+   * older server.
+   */
+  returnPickup?: { at: string | null; canAct: boolean; driverName: string | null } | null;
   /** Driver may cancel after accepting, until the specialist confirms pickup. */
   canCancel: boolean;
   /**

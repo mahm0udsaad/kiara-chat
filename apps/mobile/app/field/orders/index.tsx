@@ -16,8 +16,12 @@ import type { FieldOrder, FieldOrderListView } from "@/types/api";
 function OrderCard({ order }: { order: FieldOrder }) {
   const { colors } = useTheme();
   const { actionLabel, duration, formatTime, isRtl, relativeDay, rowDirection, t, textStyle } = useFieldI18n();
+  // Her ride home comes after the chain, even when the driver has closed his trip.
+  const awaitingReturnPickup = order.returnPickup?.canAct === true;
+  const next = awaitingReturnPickup ? "confirm_return_pickup" : order.nextAction;
+  const canAct = awaitingReturnPickup || order.canAct;
   // The visit is fully closed only once the driver confirms the return trip.
-  const completed = Boolean(order.progress.driverReturnedAt);
+  const completed = Boolean(order.progress.driverReturnedAt) && !awaitingReturnPickup;
   const cancelled = order.status === "cancelled";
   return (
     <Link href={{ pathname: "/field/orders/[id]", params: { id: order.id } }} asChild>
@@ -37,9 +41,9 @@ function OrderCard({ order }: { order: FieldOrder }) {
                 </Text>
               </View>
               <Badge
-                label={cancelled ? t("cancelledBadge") : completed ? t("completed") : order.canAct ? t("waitingForYou") : t("inProgress")}
-                tone={cancelled ? "danger" : completed ? "success" : order.canAct ? "warning" : "neutral"}
-                icon={cancelled ? "xmark.circle" : completed ? "checkmark.circle" : order.canAct ? "bell" : "clock"}
+                label={cancelled ? t("cancelledBadge") : completed ? t("completed") : canAct ? t("waitingForYou") : t("inProgress")}
+                tone={cancelled ? "danger" : completed ? "success" : canAct ? "warning" : "neutral"}
+                icon={cancelled ? "xmark.circle" : completed ? "checkmark.circle" : canAct ? "bell" : "clock"}
               />
             </View>
             <View style={{ flexDirection: rowDirection, alignItems: "center", gap: spacing.sm }}>
@@ -55,24 +59,24 @@ function OrderCard({ order }: { order: FieldOrder }) {
                 gap: spacing.sm,
                 padding: spacing.md,
                 borderRadius: radius.md,
-                backgroundColor: cancelled ? colors.dangerSoft : order.canAct ? colors.warningSoft : colors.surfaceSunken,
+                backgroundColor: cancelled ? colors.dangerSoft : canAct ? colors.warningSoft : colors.surfaceSunken,
               }}
             >
               <IconSymbol
-                name={cancelled ? "xmark.circle" : order.canAct ? "exclamationmark.circle" : "hourglass"}
+                name={cancelled ? "xmark.circle" : canAct ? "exclamationmark.circle" : "hourglass"}
                 size={16}
-                color={cancelled ? colors.onDangerSoft : order.canAct ? colors.onWarningSoft : colors.textTertiary}
+                color={cancelled ? colors.onDangerSoft : canAct ? colors.onWarningSoft : colors.textTertiary}
               />
               <Text
                 numberOfLines={2}
                 style={{
                   flex: 1,
                   ...type.footnote,
-                  color: cancelled ? colors.onDangerSoft : order.canAct ? colors.onWarningSoft : colors.textSecondary,
+                  color: cancelled ? colors.onDangerSoft : canAct ? colors.onWarningSoft : colors.textSecondary,
                   ...textStyle,
                 }}
               >
-                {cancelled ? t("orderCancelled") : order.nextAction ? actionLabel(order.nextAction) : t("orderFinished")}
+                {cancelled ? t("orderCancelled") : next ? actionLabel(next) : t("orderFinished")}
               </Text>
               <IconSymbol name={isRtl ? "chevron.left" : "chevron.right"} size={15} color={colors.textTertiary} />
             </View>

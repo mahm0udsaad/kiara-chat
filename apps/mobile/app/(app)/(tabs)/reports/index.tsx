@@ -392,6 +392,22 @@ export default function ReportsScreen() {
                               {person.lateness.client.medianLateMinutes != null ? ` · التأخير المعتاد ${delayLabel(person.lateness.client.medianLateMinutes)}` : ""}
                             </Text>
                           ) : null}
+                          {person.returnWait?.recorded ? (
+                            <Text
+                              selectable
+                              style={{
+                                ...type.footnote,
+                                ...numeric,
+                                ...rtlText,
+                                color: person.returnWait.late ? colors.danger : colors.textSecondary,
+                              }}
+                            >
+                              {person.returnWait.late !== null
+                                ? `تأخر في العودة ${reportInteger.format(person.returnWait.late)} من ${reportInteger.format(person.returnWait.recorded)} · `
+                                : ""}
+                              انتظار العودة المعتاد {delayLabel(person.returnWait.medianWaitMinutes ?? 0)}
+                            </Text>
+                          ) : null}
                           {person.serviceTiming?.timed ? (
                             <Text
                               selectable

@@ -8,10 +8,11 @@ import {
   driverStepVerdict,
   kmLabel,
   REPORT_LOCALE,
+  returnWaitVerdict,
   type OperationsVisit,
 } from "@/lib/operations-report";
 import { useTheme } from "@/providers/theme-provider";
-import type { DriverStep } from "@/types/api";
+import type { DriverStep, ReturnWait } from "@/types/api";
 
 const tripTime = new Intl.DateTimeFormat(REPORT_LOCALE, {
   timeZone: "Asia/Riyadh",
@@ -33,6 +34,26 @@ function StepLine({ title, dueLabel, step }: { title: string; dueLabel: string; 
         <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.textSecondary }}>
           {dueLabel} {tripTime.format(new Date(step.dueAt))}
           {step.at ? ` · ضغط ${tripTime.format(new Date(step.at))}` : " · لم يضغط"}
+        </Text>
+      </View>
+      <Badge label={verdict.label} tone={verdict.tone} />
+    </View>
+  );
+}
+
+/** From the end of her service to her «لقد ركبت مع السواق» tap. */
+function ReturnWaitLine({ wait }: { wait: ReturnWait }) {
+  const { colors } = useTheme();
+  const verdict = returnWaitVerdict(wait);
+  return (
+    <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: spacing.sm }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ ...type.footnote, ...rtlText, color: colors.text }}>
+          عودة {wait.specialistName ?? "الأخصائية"}
+        </Text>
+        <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.textSecondary }}>
+          انتهت الخدمة {tripTime.format(new Date(wait.serviceEndedAt))}
+          {wait.pickedUpAt ? ` · ركبت ${tripTime.format(new Date(wait.pickedUpAt))}` : ""}
         </Text>
       </View>
       <Badge label={verdict.label} tone={verdict.tone} />
@@ -68,6 +89,7 @@ function TripRow({ visit }: { visit: OperationsVisit }) {
           <StepLine title="وصل للعميلة" dueLabel="وقت الحجز" step={steps.client} />
         </>
       ) : null}
+      {visit.returnWaits.map((wait) => <ReturnWaitLine key={wait.specialistId} wait={wait} />)}
     </View>
   );
   if (!visit.orderId) return row;

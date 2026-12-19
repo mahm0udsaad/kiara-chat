@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { DriverStep, DriverStepSummary } from "@/lib/driver-steps";
+import type { ReturnWait, ReturnWaitSummary } from "@/lib/return-pickup";
 import type {
   OperationsEvent,
   OperationsReport,
@@ -204,13 +205,64 @@ function StepCell({ step }: { step: DriverStep | undefined }) {
   );
 }
 
-type DriverTripFilter = "all" | "open" | "late_specialist" | "late_client" | "done";
+/** How long specialists waited for this driver after their service ended. */
+function ReturnWaitSummaryCell({ summary }: { summary: ReturnWaitSummary | null }) {
+  if (!summary?.recorded) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="tabular-nums">
+      {summary.late !== null ? (
+        <span className="block">
+          <span className={cn("font-medium", summary.late ? "text-destructive" : "text-emerald-700")}>
+            {numberFormatter.format(summary.late)}
+          </span>{" "}
+          من {numberFormatter.format(summary.recorded)}
+        </span>
+      ) : null}
+      <span className="block text-xs text-muted-foreground">
+        المعتاد {minutesLabel(summary.medianWaitMinutes ?? 0)} · الأطول {minutesLabel(summary.longestWaitMinutes ?? 0)}
+      </span>
+      {summary.missing ? (
+        <span className="block text-xs text-muted-foreground">
+          {numberFormatter.format(summary.missing)} لم يُسجَّل
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** Each specialist this trip takes home: end of service, her tap, the wait. */
+function ReturnWaitCell({ waits }: { waits: ReturnWait[] }) {
+  if (!waits.length) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="flex flex-col gap-2 tabular-nums">
+      {waits.map((wait) => (
+        <span key={wait.specialistId}>
+          {wait.waitMinutes === null ? (
+            <Badge variant="outline">{wait.status === "waiting" ? "بانتظار الركوب" : "لم يُسجَّل"}</Badge>
+          ) : (
+            <Badge variant={wait.status === "late" ? "destructive" : "secondary"}>
+              انتظرت {minutesLabel(wait.waitMinutes)}
+            </Badge>
+          )}
+          <span className="mt-1 block text-xs text-muted-foreground">
+            {wait.specialistName ? `${wait.specialistName} · ` : ""}
+            انتهت {timeFormatter.format(new Date(wait.serviceEndedAt))}
+            {wait.pickedUpAt ? ` · ركبت ${timeFormatter.format(new Date(wait.pickedUpAt))}` : ""}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+type DriverTripFilter = "all" | "open" | "late_specialist" | "late_client" | "late_return" | "done";
 
 function matchesTripFilter(event: OperationsEvent, filter: DriverTripFilter) {
   if (filter === "open") return !event.completed;
   if (filter === "done") return event.completed;
   if (filter === "late_specialist") return event.driverSteps?.specialist.status === "late";
   if (filter === "late_client") return event.driverSteps?.client.status === "late";
+  if (filter === "late_return") return event.returnWaits.some((wait) => wait.status === "late");
   return true;
 }
 
@@ -245,15 +297,18 @@ function DriverTrips({ report }: { report: OperationsReport }) {
     .sort((a, b) => b.arrivalAt.localeCompare(a.arrivalAt));
   const count = (value: DriverTripFilter) =>
     trips.filter((event) => matchesTripFilter(event, value)).length;
+  const rules = report.driverStepRules;
   const filters: [DriverTripFilter, string][] = [
     ["all", "الكل"],
     ["open", "لم تكتمل"],
     ["late_specialist", "تأخر عند الأخصائية"],
     ["late_client", "تأخر عند العميلة"],
+    ...(rules.returnWaitMinutes !== null
+      ? [["late_return", "تأخر في العودة"] as [DriverTripFilter, string]]
+      : []),
     ["done", "مكتملة"],
   ];
   const shown = trips.filter((event) => matchesTripFilter(event, filter));
-  const rules = report.driverStepRules;
 
   return (
     <Card>
@@ -262,7 +317,11 @@ function DriverTrips({ report }: { report: OperationsReport }) {
         <CardDescription>
           تأخير السائق: وصوله للعميلة بعد وقت الحجز ولو بدقيقة. وعند الأخصائية قبل موعد العميلة بـ{" "}
           {numberFormatter.format(rules.specialistLeadMinutes)} دقيقة مع سماح{" "}
-          {numberFormatter.format(rules.graceMinutes)} دقائق، للاطلاع فقط.
+          {numberFormatter.format(rules.graceMinutes)} دقائق، للاطلاع فقط. العودة: من إنهاء الخدمة حتى ضغط الأخصائية «لقد ركبت مع السواق»
+          {rules.returnWaitMinutes !== null
+            ? `، وتُحسب تأخيراً بعد ${numberFormatter.format(rules.returnWaitMinutes)} دقيقة`
+            : ""}
+          ، وما لم يُسجَّل لا يُحسب تأخيراً.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -308,6 +367,7 @@ function DriverTrips({ report }: { report: OperationsReport }) {
                 <TableHead className="text-center">الكيلو</TableHead>
                 <TableHead>وصلت للأخصائية</TableHead>
                 <TableHead>وصلت للعميلة</TableHead>
+                <TableHead>انتظار العودة</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -335,6 +395,7 @@ function DriverTrips({ report }: { report: OperationsReport }) {
                   <TableCell className="text-center tabular-nums">{kmLabel(event.tripKm)}</TableCell>
                   <TableCell><StepCell step={event.driverSteps?.specialist} /></TableCell>
                   <TableCell><StepCell step={event.driverSteps?.client} /></TableCell>
+                  <TableCell><ReturnWaitCell waits={event.returnWaits} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -658,6 +719,7 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                     <TableHead className="text-center">الكيلومترات</TableHead>
                     <TableHead className="text-center">تأخر عند الأخصائية</TableHead>
                     <TableHead className="text-center">تأخر عند العميلة</TableHead>
+                    <TableHead className="text-center">انتظار العودة</TableHead>
                   </>
                 ) : null}
               </TableRow>
@@ -683,6 +745,7 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                       </TableCell>
                       <TableCell className="text-center"><LatenessCell summary={person.lateness?.specialist} /></TableCell>
                       <TableCell className="text-center"><LatenessCell summary={person.lateness?.client} /></TableCell>
+                      <TableCell className="text-center"><ReturnWaitSummaryCell summary={person.returnWait} /></TableCell>
                     </>
                   ) : null}
                 </TableRow>

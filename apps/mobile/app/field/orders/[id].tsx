@@ -229,6 +229,9 @@ function PunctualityCard({ value, onReason }: { value: PunctualitySummary; onRea
 function ProgressRail({ order }: { order: FieldOrder }) {
   const { colors } = useTheme();
   const { rowDirection, t } = useFieldI18n();
+  // Her rail ends with her own ride home. It takes the place of the driver's
+  // closing tap, which is his to make, so the row stays at seven.
+  const ownReturn = order.returnPickup ?? null;
   const stepLabels = [
     t("stepConfirmRide"),
     t("stepDriverArrived"),
@@ -236,7 +239,7 @@ function ProgressRail({ order }: { order: FieldOrder }) {
     t("stepClientArrived"),
     t("stepStartService"),
     t("stepCompleteService"),
-    t("stepDriverReturn"),
+    ownReturn ? t("stepReturnPickup") : t("stepDriverReturn"),
   ];
   const done = [
     Boolean(order.progress.driverConfirmedAt),
@@ -245,7 +248,7 @@ function ProgressRail({ order }: { order: FieldOrder }) {
     Boolean(order.progress.driverClientArrivedAt),
     Boolean(order.progress.serviceStartedAt),
     Boolean(order.progress.completedAt),
-    Boolean(order.progress.driverReturnedAt),
+    Boolean(ownReturn ? ownReturn.at : order.progress.driverReturnedAt),
   ];
   return (
     <View style={{ flexDirection: rowDirection, alignItems: "flex-start", gap: spacing.xs }}>
@@ -448,7 +451,12 @@ export default function FieldOrderDetailScreen() {
   }
   const order = detail.data.order;
   const cancelled = order.status === "cancelled";
-  const next = order.nextAction;
+  // Her ride home comes after the chain, whether or not the driver has already
+  // closed his trip.
+  const awaitingReturnPickup = order.returnPickup?.canAct === true;
+  const next = awaitingReturnPickup ? "confirm_return_pickup" : order.nextAction;
+  const canAct = awaitingReturnPickup || order.canAct;
+  const closed = Boolean(order.progress.driverReturnedAt) && !awaitingReturnPickup;
   const confirm = () => {
     if (!next) return;
     if (next === "complete_order") {
@@ -532,9 +540,9 @@ export default function FieldOrderDetailScreen() {
               </Text>
             </View>
             <Badge
-              label={cancelled ? t("cancelledBadge") : order.progress.driverReturnedAt ? t("completed") : order.canAct ? t("waitingForYou") : t("waitingNextStep")}
-              tone={cancelled ? "danger" : order.progress.driverReturnedAt ? "success" : order.canAct ? "warning" : "neutral"}
-              icon={cancelled ? "xmark.circle" : order.progress.driverReturnedAt ? "checkmark.circle" : "clock"}
+              label={cancelled ? t("cancelledBadge") : closed ? t("completed") : canAct ? t("waitingForYou") : t("waitingNextStep")}
+              tone={cancelled ? "danger" : closed ? "success" : canAct ? "warning" : "neutral"}
+              icon={cancelled ? "xmark.circle" : closed ? "checkmark.circle" : "clock"}
             />
           </View>
           <Divider />
@@ -669,21 +677,24 @@ export default function FieldOrderDetailScreen() {
           </Card>
         </View>
 
-        <View
-          style={{
-            flexDirection: rowDirection,
-            alignItems: "flex-start",
-            gap: spacing.sm,
-            padding: spacing.md,
-            borderRadius: radius.md,
-            backgroundColor: colors.brandSoft,
-          }}
-        >
-          <IconSymbol name="bell" size={17} color={colors.onBrandSoft} />
-          <Text style={{ flex: 1, ...type.footnote, color: colors.onBrandSoft, ...textStyle }}>
-            {t("automaticReminder")}
-          </Text>
-        </View>
+        {/* No reminder is sent for her ride home, so none is promised. */}
+        {awaitingReturnPickup ? null : (
+          <View
+            style={{
+              flexDirection: rowDirection,
+              alignItems: "flex-start",
+              gap: spacing.sm,
+              padding: spacing.md,
+              borderRadius: radius.md,
+              backgroundColor: colors.brandSoft,
+            }}
+          >
+            <IconSymbol name="bell" size={17} color={colors.onBrandSoft} />
+            <Text style={{ flex: 1, ...type.footnote, color: colors.onBrandSoft, ...textStyle }}>
+              {t("automaticReminder")}
+            </Text>
+          </View>
+        )}
         {action.error ? (
           <InlineAlert message={(action.error as Error).message || t("actionFailed")} />
         ) : null}
@@ -702,7 +713,7 @@ export default function FieldOrderDetailScreen() {
         ) : null}
         {cancelled ? (
           <PrimaryButton label={t("orderCancelled")} icon="xmark.circle" tone="danger" variant="tinted" disabled onPress={() => undefined} />
-        ) : next && order.canAct ? (
+        ) : next && canAct ? (
           <PrimaryButton
             testID="field-order-primary-action"
             label={actionLabel(next)}

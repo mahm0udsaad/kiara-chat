@@ -18,6 +18,14 @@ import {
   type ServiceTiming,
   type SpecialistServiceTiming,
 } from "@/lib/service-timing";
+import {
+  returnRideOf,
+  returnWaitOf,
+  summarizeReturnWaits,
+  type ReturnRide,
+  type ReturnWait,
+  type ReturnWaitSummary,
+} from "@/lib/return-pickup";
 import { pageRowsByDay } from "@/lib/paged-rows";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
@@ -41,6 +49,8 @@ export type OperationsPerson = {
   completedMinutes: number;
   /** A driver's two arrival steps over the range; null for specialists. */
   lateness: DriverLateness | null;
+  /** How long specialists waited for this driver to take them home; null for specialists. */
+  returnWait: ReturnWaitSummary | null;
   /** A specialist's timed services against their booked length; null for drivers. */
   serviceTiming: SpecialistServiceTiming | null;
   /** Kilometres from the orders' distance bands; null for specialists. */
@@ -81,6 +91,12 @@ export type OperationsEvent = {
    * dispatched outbound leg: the return driver confirms neither step.
    */
   driverSteps: DriverTripSteps | null;
+  /**
+   * The specialists this driver leg takes home and how long each waited after
+   * her service ended. Empty before the service ends, on a leg that takes
+   * nobody home, and on specialists' events.
+   */
+  returnWaits: ReturnWait[];
   /**
    * The visit's service as timed by the specialist, on her events only. One
    * value per order: every service row of a multi-service visit carries it.
@@ -123,7 +139,12 @@ export type OperationsReport = {
     missingReason: number;
   };
   /** What `driverSteps` was judged against, so the screens can say so. */
-  driverStepRules: { specialistLeadMinutes: number; graceMinutes: number };
+  driverStepRules: {
+    specialistLeadMinutes: number;
+    graceMinutes: number;
+    /** Allowed wait for the return driver; null when none is set, so none is late. */
+    returnWaitMinutes: number | null;
+  };
   serviceToleranceMinutes: number;
 };
 
@@ -133,6 +154,7 @@ type OrderRow = {
   status: string;
   sent_at: string | null;
   specialist_id: string | null;
+  second_specialist_id: string | null;
   driver_id: string | null;
   return_driver_id: string | null;
   second_return_driver_id: string | null;
@@ -157,6 +179,9 @@ type ProgressRow = {
   service_started_at: string | null;
   completed_at: string | null;
   driver_returned_at: string | null;
+  /** Absent until `20261219150000_specialist_return_pickup` has run. */
+  specialist_return_pickup_at?: string | null;
+  second_specialist_return_pickup_at?: string | null;
 };
 type ReservationRow = {
   source_id: string;
@@ -268,6 +293,7 @@ function buildPeople(
       scheduledMinutes: 0,
       completedMinutes: 0,
       lateness: null,
+      returnWait: null,
       serviceTiming: null,
       distance: null,
     };
@@ -287,6 +313,7 @@ function buildPeople(
       scheduledMinutes: 0,
       completedMinutes: 0,
       lateness: null,
+      returnWait: null,
       serviceTiming: null,
       distance: null,
     });
@@ -379,7 +406,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       settle(pageRowsByDay(startMs, endExclusiveMs, (sliceStart, sliceEnd, from, to) =>
         admin
           .from("driver_orders")
-          .select("id, status, sent_at, specialist_id, driver_id, return_driver_id, second_return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price, second_return_price, district_id")
+          .select("id, status, sent_at, specialist_id, second_specialist_id, driver_id, return_driver_id, second_return_driver_id, trip_type, arrival_at, duration_minutes, customer_phone, rekaz_source_id, merged_into_order_id, price, return_price, second_return_price, district_id")
           .eq("restaurant_id", KIARA_RESTAURANT_ID)
           .gte("arrival_at", sliceStart)
           .lt("arrival_at", sliceEnd)
@@ -396,7 +423,8 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         .eq("restaurant_id", KIARA_RESTAURANT_ID),
       admin
         .from("punctuality_settings")
-        .select("grace_minutes")
+        // Every column, so a database without the newest setting still answers.
+        .select("*")
         .eq("restaurant_id", KIARA_RESTAURANT_ID)
         .maybeSingle(),
       // Archived bands too: an order keeps the band it was priced with.
@@ -423,9 +451,9 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
     byOrderIds((ids) =>
       admin
         .from("field_order_progress")
-        .select(
-          "order_id, driver_confirmed_at, driver_arrived_at, specialist_pickup_at, driver_client_arrived_at, service_started_at, completed_at, driver_returned_at",
-        )
+        // Every column, so the report survives a database that has not run the
+        // newest step's migration yet.
+        .select("*")
         .eq("restaurant_id", KIARA_RESTAURANT_ID)
         .in("order_id", ids)),
     byOrderIds((ids) =>
@@ -475,6 +503,10 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
     (punctualitySettingsResult.data as { grace_minutes?: number } | null)?.grace_minutes ??
       DEFAULT_GRACE_MINUTES,
   );
+  // Null stays null: with no limit set the report shows waits, not lateness.
+  const returnWaitMinutes =
+    (punctualitySettingsResult.data as { return_wait_minutes?: number | null } | null)
+      ?.return_wait_minutes ?? null;
   const nowMs = Date.now();
   const startMinute = timeToMinutes(input.startTime);
   const endMinute = timeToMinutes(input.endTime);
@@ -553,6 +585,8 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
             completionOutcome: row.completed_at ? "done" : null,
             completionNote: null,
             driverReturnedAt: row.driver_returned_at,
+            specialistReturnPickupAt: row.specialist_return_pickup_at ?? null,
+            secondSpecialistReturnPickupAt: row.second_specialist_return_pickup_at ?? null,
             lastActivityAt: "",
             lastReminderAt: null,
             version: 0,
@@ -633,6 +667,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         ...punctualityFields(linkedOrder?.id ?? null),
         driverLeg: null,
         driverSteps: null,
+        returnWaits: [],
         serviceTiming,
       });
     }
@@ -663,11 +698,32 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         ...punctualityFields(order.id),
         driverLeg: null,
         driverSteps: null,
+        returnWaits: [],
         serviceTiming: timingOfOrder(order),
       });
     }
   }
 
+  const specialistNameById = new Map(specialists.map((person) => [person.id, person.full_name]));
+  /** The specialists one of an order's driver assignments takes home, and their waits. */
+  const returnWaitsOf = (order: OrderRow, assignment: ReturnRide["assignment"]): ReturnWait[] => {
+    const row = progressByOrder.get(order.id);
+    return [
+      { slot: "first" as const, id: order.specialist_id, at: row?.specialist_return_pickup_at },
+      { slot: "second" as const, id: order.second_specialist_id, at: row?.second_specialist_return_pickup_at },
+    ].flatMap(({ slot, id, at }) => {
+      if (!id || returnRideOf(order, slot)?.assignment !== assignment) return [];
+      const wait = returnWaitOf({
+        specialistId: id,
+        specialistName: specialistNameById.get(id) ?? null,
+        completedAt: row?.completed_at ?? null,
+        pickedUpAt: at ?? null,
+        allowedMinutes: returnWaitMinutes,
+        nowMs,
+      });
+      return wait ? [wait] : [];
+    });
+  };
   const driverEvents: OperationsEvent[] = [];
   for (const order of orders) {
     // A cancelled order is not a trip the driver has: listing it would read
@@ -725,6 +781,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         tripCost: order.price == null ? null : Number(order.price),
         tripKm: legKm(bandKmOf(order), order.trip_type, "outbound"),
         driverLeg: "outbound",
+        returnWaits: returnWaitsOf(order, "outbound"),
         serviceTiming: null,
         // Judged against the time the driver was sent, and only once he was
         // sent: an order still waiting for dispatch owes nobody a step.
@@ -755,6 +812,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         tripKm: legKm(bandKmOf(order), order.trip_type, "return"),
         driverLeg: "return",
         driverSteps: null,
+        returnWaits: returnWaitsOf(order, "return"),
         serviceTiming: null,
       });
     }
@@ -772,6 +830,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         tripKm: legKm(bandKmOf(order), order.trip_type, "return"),
         driverLeg: "return",
         driverSteps: null,
+        returnWaits: returnWaitsOf(order, "second_return"),
         serviceTiming: null,
       });
     }
@@ -784,6 +843,10 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       driverEvents.flatMap((event) =>
         event.driverSteps && event.personIds.includes(person.id) ? [event.driverSteps] : [],
       ),
+    );
+    person.returnWait = summarizeReturnWaits(
+      driverEvents.flatMap((event) => (event.personIds.includes(person.id) ? event.returnWaits : [])),
+      returnWaitMinutes,
     );
     person.distance = summarizeDriverDistance(
       driverEvents.filter((event) => event.personIds.includes(person.id)),
@@ -817,7 +880,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
       uncertain: punctualityRows.filter((row) => row.classification === "uncertain").length,
       missingReason: punctualityRows.filter((row) => isLateClassification(row.classification) && !row.late_reason_code).length,
     },
-    driverStepRules: { specialistLeadMinutes: SPECIALIST_LEAD_MINUTES, graceMinutes },
+    driverStepRules: { specialistLeadMinutes: SPECIALIST_LEAD_MINUTES, graceMinutes, returnWaitMinutes },
     serviceToleranceMinutes: SERVICE_TOLERANCE_MINUTES,
   };
 }
