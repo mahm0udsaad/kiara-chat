@@ -30,6 +30,28 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/api/mobile/:path*",
+        headers: [
+          {
+            key: "Access-Control-Allow-Origin",
+            value: "https://kiara-operations-mobile.vercel.app",
+          },
+          {
+            key: "Access-Control-Allow-Methods",
+            value: "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
+          },
+          {
+            key: "Access-Control-Allow-Headers",
+            value: "Authorization, Content-Type, X-Kiara-Field-Workflow",
+          },
+          {
+            key: "Access-Control-Expose-Headers",
+            value: "Date, X-Kiara-Api-Version",
+          },
+          { key: "Access-Control-Max-Age", value: "86400" },
+        ],
+      },
+      {
         source: "/(.*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
