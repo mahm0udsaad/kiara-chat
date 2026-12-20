@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -15,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
 
+import { Alert } from "@/lib/alert";
 import { PrimaryButton } from "@/components/primary-button";
 import { InlineAlert } from "@/components/screen-state";
 import { IconSymbol } from "@/components/ui/icon-symbol";

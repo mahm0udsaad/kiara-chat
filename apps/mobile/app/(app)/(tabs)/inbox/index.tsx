@@ -10,7 +10,6 @@ import {
 import {
   FlatList,
   ActivityIndicator,
-  Alert,
   Pressable,
   RefreshControl,
   Text,
@@ -18,6 +17,7 @@ import {
   View,
 } from "react-native";
 
+import { Alert } from "@/lib/alert";
 import {
   ConversationFiltersSheet,
   HANDLING_LABEL,
