@@ -1,10 +1,11 @@
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PrimaryButton } from "@/components/primary-button";
 import { IconSymbol } from "@/components/ui/icon-symbol";
+import { WebDateTimeInputOverlay } from "@/components/web-date-time-input-overlay";
 import { hitSize, numeric, radius, rtlText, spacing, type } from "@/constants/theme";
 import { addDays, dayKeyFromToday } from "@/lib/calendar";
 import { REPORT_LOCALE, reportRange, type ReportPeriod } from "@/lib/operations-report";
@@ -52,11 +53,13 @@ function DateButton({
   value,
   testID,
   onPress,
+  onWebChange,
 }: {
   label: string;
   value: string;
   testID: string;
   onPress: () => void;
+  onWebChange: (value: string) => void;
 }) {
   const { colors } = useTheme();
   return (
@@ -84,6 +87,13 @@ function DateButton({
       <Text style={{ ...type.subheadStrong, ...numeric, ...rtlText, color: colors.text }}>
         {rangeLabel.format(dayToDate(value))}
       </Text>
+      <WebDateTimeInputOverlay
+        type="date"
+        value={value}
+        accessibilityLabel={`${label}، ${rangeLabel.format(dayToDate(value))}`}
+        testID={`${testID}-input`}
+        onChange={onWebChange}
+      />
     </Pressable>
   );
 }
@@ -170,7 +180,7 @@ export function ReportDateRangeFilter({
   function selectPreset(preset: ReportDatePreset) {
     if (preset === "today") {
       setDraft((current) => ({ preset, from: current.from, to: current.from }));
-      setPicker("day");
+      setPicker(Platform.OS === "web" ? null : "day");
       return;
     }
     if (preset === "custom") {
@@ -181,23 +191,30 @@ export function ReportDateRangeFilter({
     setDraft({ preset, ...reportRange(preset, dayKeyFromToday(0)) });
   }
 
+  function updateDraftDay(field: "day" | "from" | "to", day: string) {
+    setPicker(null);
+    if (field === "day") {
+      setDraft({ preset: "today", from: day, to: day });
+    } else if (field === "from") {
+      setDraft((current) => {
+        const latestTo = addDays(day, 30);
+        const to = current.to < day ? day : current.to > latestTo ? latestTo : current.to;
+        return { preset: "custom", from: day, to };
+      });
+    } else {
+      setDraft((current) => {
+        const earliestFrom = addDays(day, -30);
+        const from = current.from > day ? day : current.from < earliestFrom ? earliestFrom : current.from;
+        return { preset: "custom", from, to: day };
+      });
+    }
+  }
+
   function onPickerChange(event: DateTimePickerEvent, selected?: Date) {
     const field = picker;
     setPicker(null);
     if (event.type === "dismissed" || !selected || !field) return;
-
-    const day = dateToDay(selected);
-    if (field === "day") {
-      setDraft({ preset: "today", from: day, to: day });
-    } else if (field === "from") {
-      const latestTo = addDays(day, 30);
-      const to = draft.to < day ? day : draft.to > latestTo ? latestTo : draft.to;
-      setDraft({ preset: "custom", from: day, to });
-    } else {
-      const earliestFrom = addDays(day, -30);
-      const from = draft.from > day ? day : draft.from < earliestFrom ? earliestFrom : draft.from;
-      setDraft({ preset: "custom", from, to: day });
-    }
+    updateDraftDay(field, dateToDay(selected));
   }
 
   return (
@@ -301,14 +318,26 @@ export function ReportDateRangeFilter({
                   label="من تاريخ"
                   value={draft.from}
                   onPress={() => setPicker("from")}
+                onWebChange={(day) => updateDraftDay("from", day)}
                 />
                 <DateButton
                   testID={`${testIDPrefix}-to`}
                   label="إلى تاريخ"
                   value={draft.to}
                   onPress={() => setPicker("to")}
+                onWebChange={(day) => updateDraftDay("to", day)}
                 />
               </View>
+            ) : null}
+
+            {draft.preset === "today" ? (
+              <DateButton
+                testID={`${testIDPrefix}-day`}
+                label="التاريخ"
+                value={draft.from}
+                onPress={() => setPicker("day")}
+                onWebChange={(day) => updateDraftDay("day", day)}
+              />
             ) : null}
 
             {picker ? (

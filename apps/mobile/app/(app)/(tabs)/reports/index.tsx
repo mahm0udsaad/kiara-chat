@@ -1,9 +1,10 @@
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { Link, Redirect } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { PrimaryButton } from "@/components/primary-button";
+import { WebDateTimeInputOverlay } from "@/components/web-date-time-input-overlay";
 import { CustomerServiceTeam } from "@/components/reports/customer-service-team";
 import { DailySummaryCard } from "@/components/reports/daily-summary-card";
 import { OrdersSummary } from "@/components/reports/orders-summary";
@@ -57,29 +58,58 @@ function pickerValue(field: PickerField, values: Record<PickerField, string>) {
   return field === "from" || field === "to" ? dayToDate(values[field]) : timeToDate(values[field]);
 }
 
-function FilterButton({ testID, label, value, onPress }: { testID: string; label: string; value: string; onPress: () => void }) {
+function FilterButton({
+  testID,
+  label,
+  value,
+  onPress,
+  webInput,
+}: {
+  testID: string;
+  label: string;
+  value: string;
+  onPress: () => void;
+  webInput: { type: "date" | "time"; value: string; onChange: (value: string) => void };
+}) {
   const { colors } = useTheme();
+  const baseStyle = {
+    flex: 1,
+    minWidth: 140,
+    minHeight: hitSize.comfortable,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  } as const;
+  const content = (
+    <>
+      <Text style={{ ...type.caption, ...rtlText, color: colors.textTertiary }}>{label}</Text>
+      <Text style={{ ...type.subheadStrong, ...numeric, ...rtlText, color: colors.text }}>{value}</Text>
+      <WebDateTimeInputOverlay
+        type={webInput.type}
+        value={webInput.value}
+        accessibilityLabel={`${label}، ${value}`}
+        testID={`${testID}-input`}
+        onChange={webInput.onChange}
+      />
+    </>
+  );
+
+  if (Platform.OS === "web") {
+    return <View testID={testID} style={baseStyle}>{content}</View>;
+  }
+
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={`${label}، ${value}`}
       onPress={onPress}
-      style={({ pressed }) => ({
-        flex: 1,
-        minWidth: 140,
-        minHeight: hitSize.comfortable,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.sm,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: radius.md,
-        backgroundColor: colors.surface,
-        opacity: pressed ? 0.65 : 1,
-      })}
+      style={({ pressed }) => ({ ...baseStyle, opacity: pressed ? 0.65 : 1 })}
     >
-      <Text style={{ ...type.caption, ...rtlText, color: colors.textTertiary }}>{label}</Text>
-      <Text style={{ ...type.subheadStrong, ...numeric, ...rtlText, color: colors.text }}>{value}</Text>
+      {content}
     </Pressable>
   );
 }
@@ -153,31 +183,38 @@ export default function ReportsScreen() {
   const toleranceMinutes = operationsReport.data?.serviceToleranceMinutes ?? 0;
 
   const values: Record<PickerField, string> = draft;
-  function onPickerChange(event: DateTimePickerEvent, value?: Date) {
+  function updateDraftValue(field: PickerField, value: string) {
     setPicker(null);
+    if (field === "from" || field === "to") {
+      setDraft((current) =>
+        field === "from"
+          ? {
+              ...current,
+              from: value,
+              to: current.to < value ? value : current.to > addDays(value, 30) ? addDays(value, 30) : current.to,
+            }
+          : {
+              ...current,
+              to: value,
+              from: current.from > value ? value : current.from < addDays(value, -30) ? addDays(value, -30) : current.from,
+            },
+      );
+      return;
+    }
+    setDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  function onPickerChange(event: DateTimePickerEvent, value?: Date) {
     if (event.type === "dismissed" || !value || !picker) return;
     if (picker === "from" || picker === "to") {
       // Riyadh day, not UTC: toISOString() read a late-evening pick as the
       // day before. The other end follows so the range never passes the
       // server's 31-day limit — a longer one failed on every retry, and the
       // error screen hid the filter needed to fix it.
-      const day = dayKeyOf(value);
-      setDraft((current) =>
-        picker === "from"
-          ? {
-              ...current,
-              from: day,
-              to: current.to < day ? day : current.to > addDays(day, 30) ? addDays(day, 30) : current.to,
-            }
-          : {
-              ...current,
-              to: day,
-              from: current.from > day ? day : current.from < addDays(day, -30) ? addDays(day, -30) : current.from,
-            },
-      );
+      updateDraftValue(picker, dayKeyOf(value));
     } else {
       const time = `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
-      setDraft((current) => ({ ...current, [picker]: time }));
+      updateDraftValue(picker, time);
     }
   }
 
@@ -222,10 +259,10 @@ export default function ReportsScreen() {
           <Text style={{ ...type.footnote, ...rtlText, color: colors.textSecondary }}>التوقيت حسب مدينة الرياض، والحد الأقصى 31 يوماً.</Text>
         </View>
         <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: spacing.sm }}>
-          <FilterButton testID="reports-from-date" label="من تاريخ" value={dateLabel.format(dayToDate(draft.from))} onPress={() => setPicker("from")} />
-          <FilterButton testID="reports-to-date" label="إلى تاريخ" value={dateLabel.format(dayToDate(draft.to))} onPress={() => setPicker("to")} />
-          <FilterButton testID="reports-start-time" label="من الساعة" value={timeLabel.format(timeToDate(draft.startTime))} onPress={() => setPicker("startTime")} />
-          <FilterButton testID="reports-end-time" label="إلى الساعة" value={timeLabel.format(timeToDate(draft.endTime))} onPress={() => setPicker("endTime")} />
+          <FilterButton testID="reports-from-date" label="من تاريخ" value={dateLabel.format(dayToDate(draft.from))} onPress={() => setPicker("from")} webInput={{ type: "date", value: draft.from, onChange: (value) => updateDraftValue("from", value) }} />
+          <FilterButton testID="reports-to-date" label="إلى تاريخ" value={dateLabel.format(dayToDate(draft.to))} onPress={() => setPicker("to")} webInput={{ type: "date", value: draft.to, onChange: (value) => updateDraftValue("to", value) }} />
+          <FilterButton testID="reports-start-time" label="من الساعة" value={timeLabel.format(timeToDate(draft.startTime))} onPress={() => setPicker("startTime")} webInput={{ type: "time", value: draft.startTime, onChange: (value) => updateDraftValue("startTime", value) }} />
+          <FilterButton testID="reports-end-time" label="إلى الساعة" value={timeLabel.format(timeToDate(draft.endTime))} onPress={() => setPicker("endTime")} webInput={{ type: "time", value: draft.endTime, onChange: (value) => updateDraftValue("endTime", value) }} />
         </View>
         <PrimaryButton
           testID="reports-apply-filters"
