@@ -265,9 +265,16 @@ const MessageBubble = memo(function MessageBubble({
 
   const outbound = message.role === "agent";
   const sharedLocation = locationFromMessage(message);
+  // A pasted link becomes a map card only when the link is the message. A
+  // longer text that merely carries one (a step reminder with the client's
+  // pin) stays text: the card shows two lines and hid which step it was.
   const rendersAsLocation =
     PIN_TYPES.has(message.message_type) ||
-    Boolean(sharedLocation?.url && sharedLocation.source !== "text");
+    Boolean(
+      sharedLocation?.url &&
+        sharedLocation.source !== "text" &&
+        (sharedLocation.source !== "link" || isShortLinkLabel(sharedLocation.label)),
+    );
   const slots = MEDIA_MESSAGE_TYPES.has(message.message_type)
     ? (message.metadata?.media ?? [])
     : [];
@@ -470,7 +477,7 @@ const MessageBubble = memo(function MessageBubble({
             ...rtlText,
           }}
         >
-          {message.content}
+          {linkedText(message.content, outbound ? colors.onBrand : colors.brand)}
         </Text>
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm }}>
@@ -501,6 +508,36 @@ const keyOfChatItem = (item: ChatItem) =>
     : item.kind === "outbox"
       ? `outbox-${item.entry.key}`
       : item.message.id;
+
+/** A link's own text short enough that the message is the location itself. */
+function isShortLinkLabel(label: string | null): boolean {
+  return !label || (label.length <= 80 && !label.includes("\n"));
+}
+
+const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
+
+/** The text with its links tappable; everything else unchanged. */
+function linkedText(content: string, linkColor: string) {
+  const parts = content.split(URL_IN_TEXT);
+  if (parts.length === 1) return content;
+  return parts.map((part, index) =>
+    index % 2 === 1 ? (
+      <Text
+        key={index}
+        accessibilityRole="link"
+        onPress={() => {
+          tapFeedback();
+          void Linking.openURL(part).catch(() => {});
+        }}
+        style={{ color: linkColor, textDecorationLine: "underline" }}
+      >
+        {part}
+      </Text>
+    ) : (
+      part
+    ),
+  );
+}
 
 export default function ConversationScreen() {
   const { colors } = useTheme();

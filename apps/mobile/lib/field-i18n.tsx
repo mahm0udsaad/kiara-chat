@@ -139,8 +139,8 @@ const arabic = {
   confirmCompletion: "تأكيد وإنهاء الخدمة",
   driverReturnTitle: "إنهاء الرحلة والعودة",
   driverReturnBody: "أؤكد عودتي وإتمام رحلة هذا الطلب.",
-  returnPickupTitle: "لقد ركبت مع السواق",
-  returnPickupBody: "أؤكد أنني ركبت السيارة الآن مع سائق العودة بعد انتهاء الخدمة.",
+  returnPickupTitle: "ركبت مع السائق للرجوع",
+  returnPickupBody: "أؤكد أنني ركبت السيارة الآن مع سائق العودة بعد انتهاء الخدمة.", returnArrivalTitle: "رجعت للأخصائية", returnArrivalBody: "أؤكد أنني عند منزل العميلة الآن لأخذ الأخصائية للعودة.", stepReturnArrival: "الرجوع للأخصائية",
   cancelledBadge: "ملغى",
   orderCancelled: "تم إلغاء الطلب",
   timingTitle: "الالتزام بموعد الخدمة",
@@ -216,7 +216,7 @@ const english: Dictionary = {
   completedAsPlanned: "Completed", notCompleted: "Not completed", completionNoteLabel: "Note (optional)",
   completionNotePlaceholder: "Example: the customer changed the service or there was a problem", confirmCompletion: "Confirm and close service",
   driverReturnTitle: "Complete return trip", driverReturnBody: "I confirm that I returned and completed this order's trip.",
-  returnPickupTitle: "I got in with the driver", returnPickupBody: "I confirm that I am now in the car with the driver taking me back after the service.",
+  returnPickupTitle: "I got in with the driver", returnPickupBody: "I confirm that I am now in the car with the driver taking me back after the service.", returnArrivalTitle: "Back for the specialist", returnArrivalBody: "I confirm I am at the customer's home now to take the specialist back.", stepReturnArrival: "Back for specialist",
   cancelledBadge: "Cancelled", orderCancelled: "Order cancelled",
   timingTitle: "Service punctuality", timingScheduledAt: "Scheduled start", timingActualStart: "Actual start",
   timingNotStartedYet: "You have not tapped Start service yet", timingLate: "Started {duration} late",
@@ -279,7 +279,7 @@ const indonesian: Dictionary = {
   completedAsPlanned: "Selesai", notCompleted: "Tidak selesai", completionNoteLabel: "Catatan (opsional)",
   completionNotePlaceholder: "Contoh: pelanggan mengubah layanan atau ada masalah", confirmCompletion: "Konfirmasi dan tutup layanan",
   driverReturnTitle: "Selesaikan perjalanan pulang", driverReturnBody: "Saya mengonfirmasi telah kembali dan menyelesaikan perjalanan pesanan ini.",
-  returnPickupTitle: "Saya sudah naik mobil pengemudi", returnPickupBody: "Saya mengonfirmasi sekarang sudah di dalam mobil bersama pengemudi untuk pulang setelah layanan selesai.",
+  returnPickupTitle: "Saya sudah naik mobil pengemudi", returnPickupBody: "Saya mengonfirmasi sekarang sudah di dalam mobil bersama pengemudi untuk pulang setelah layanan selesai.", returnArrivalTitle: "Kembali menjemput spesialis", returnArrivalBody: "Saya mengonfirmasi sekarang berada di rumah klien untuk menjemput spesialis pulang.", stepReturnArrival: "Kembali jemput",
   cancelledBadge: "Dibatalkan", orderCancelled: "Pesanan dibatalkan",
   timingTitle: "Ketepatan waktu layanan", timingScheduledAt: "Jadwal mulai", timingActualStart: "Waktu mulai sebenarnya",
   timingNotStartedYet: "Anda belum menekan Mulai layanan", timingLate: "Mulai terlambat {duration}",
@@ -342,7 +342,7 @@ const filipino: Dictionary = {
   completedAsPlanned: "Natapos", notCompleted: "Hindi natapos", completionNoteLabel: "Tala (opsyonal)",
   completionNotePlaceholder: "Halimbawa: binago ng customer ang serbisyo o may problema", confirmCompletion: "Kumpirmahin at isara ang serbisyo",
   driverReturnTitle: "Tapusin ang balik na biyahe", driverReturnBody: "Kinukumpirma kong nakabalik na ako at natapos ang biyahe para sa order na ito.",
-  returnPickupTitle: "Nakasakay na ako sa driver pauwi", returnPickupBody: "Kinukumpirma kong nakasakay na ako ngayon sa sasakyan ng driver pauwi pagkatapos ng serbisyo.",
+  returnPickupTitle: "Nakasakay na ako sa driver pauwi", returnPickupBody: "Kinukumpirma kong nakasakay na ako ngayon sa sasakyan ng driver pauwi pagkatapos ng serbisyo.", returnArrivalTitle: "Nakabalik na para sa specialist", returnArrivalBody: "Kinukumpirma kong nasa bahay na ako ng kliyente para sunduin ang specialist pauwi.", stepReturnArrival: "Balik sa specialist",
   cancelledBadge: "Kinansela", orderCancelled: "Kinansela ang order",
   timingTitle: "Pagiging maagap sa serbisyo", timingScheduledAt: "Nakatakdang simula", timingActualStart: "Aktwal na simula",
   timingNotStartedYet: "Hindi mo pa pinipindot ang Simulan ang serbisyo", timingLate: "Nagsimula nang huli ng {duration}",
@@ -404,7 +404,7 @@ const russian: Dictionary = {
   completedAsPlanned: "Выполнено", notCompleted: "Не выполнено", completionNoteLabel: "Заметка (необязательно)",
   completionNotePlaceholder: "Например: клиент изменил услугу или возникла проблема", confirmCompletion: "Подтвердить и завершить услугу",
   driverReturnBody: "Подтверждаю возвращение и завершение поездки по этому заказу.",
-  returnPickupTitle: "Я села в машину к водителю", returnPickupBody: "Подтверждаю, что сейчас я в машине с водителем и еду обратно после услуги.",
+  returnPickupTitle: "Я села в машину к водителю", returnPickupBody: "Подтверждаю, что сейчас я в машине с водителем и еду обратно после услуги.", returnArrivalTitle: "Вернулся за специалистом", returnArrivalBody: "Подтверждаю, что я сейчас у дома клиентки, чтобы отвезти специалиста обратно.", stepReturnArrival: "Возврат за ней",
   cancelledBadge: "Отменён", orderCancelled: "Заказ отменён",
   timingTitle: "Соблюдение времени услуги", timingScheduledAt: "Плановое начало", timingActualStart: "Фактическое начало",
   timingNotStartedYet: "Вы ещё не нажали «Начать услугу»", timingLate: "Начали с опозданием на {duration}",
@@ -469,7 +469,7 @@ const amharic: Dictionary = {
   completedAsPlanned: "ተጠናቋል", notCompleted: "አልተጠናቀቀም", completionNoteLabel: "ማስታወሻ (አማራጭ)",
   completionNotePlaceholder: "ምሳሌ፦ ደንበኛዋ አገልግሎቱን ቀይራለች ወይም ችግር ነበር", confirmCompletion: "አረጋግጠው አገልግሎቱን ዝጉ",
   driverReturnTitle: "የመመለሻ ጉዞውን ጨርስ", driverReturnBody: "ተመልሼ የዚህን ትዕዛዝ ጉዞ መጨረሴን አረጋግጣለሁ።",
-  returnPickupTitle: "ለመመለስ ከሹፌሩ ጋር ተሳፍሬያለሁ", returnPickupBody: "አገልግሎቱ ካለቀ በኋላ ለመመለስ አሁን ከሹፌሩ ጋር በመኪናው ውስጥ መሆኔን አረጋግጣለሁ።",
+  returnPickupTitle: "ለመመለስ ከሹፌሩ ጋር ተሳፍሬያለሁ", returnPickupBody: "አገልግሎቱ ካለቀ በኋላ ለመመለስ አሁን ከሹፌሩ ጋር በመኪናው ውስጥ መሆኔን አረጋግጣለሁ።", returnArrivalTitle: "ስፔሻሊስቷን ለመውሰድ ተመልሻለሁ", returnArrivalBody: "ስፔሻሊስቷን ለመመለስ አሁን በደንበኛዋ ቤት መሆኔን አረጋግጣለሁ።", stepReturnArrival: "ለመውሰድ መመለስ",
   cancelledBadge: "ተሰርዟል", orderCancelled: "ትዕዛዙ ተሰርዟል",
   timingTitle: "የአገልግሎት ሰዓት ተገዢነት", timingScheduledAt: "የታቀደ የመጀመሪያ ሰዓት", timingActualStart: "ትክክለኛ የመጀመሪያ ሰዓት",
   timingNotStartedYet: "«አገልግሎት ጀምር»ን ገና አልነኩም", timingLate: "በ{duration} ዘግይቶ ተጀምሯል",
@@ -530,6 +530,7 @@ const confirmationKeys: Record<FieldOrderAction, [TranslationKey, TranslationKey
   complete_order: ["completeOrderTitle", "completeOrderBody"],
   driver_return: ["driverReturnTitle", "driverReturnBody"],
   confirm_return_pickup: ["returnPickupTitle", "returnPickupBody"],
+  confirm_return_arrival: ["returnArrivalTitle", "returnArrivalBody"],
 };
 
 const actionLabelKeys: Record<FieldOrderAction, TranslationKey> = {
@@ -541,6 +542,7 @@ const actionLabelKeys: Record<FieldOrderAction, TranslationKey> = {
   complete_order: "completeOrderTitle",
   driver_return: "driverReturnTitle",
   confirm_return_pickup: "returnPickupTitle",
+  confirm_return_arrival: "returnArrivalTitle",
 };
 
 type FieldI18n = {

@@ -349,6 +349,90 @@ export function returnPickupsOf(
   ];
 }
 
+/** A ride-home row of the office timeline, beside the chain. */
+export type ReturnTimelineStep = {
+  id: string;
+  label: string;
+  owner: FieldSessionRole;
+  /** Who makes the tap, by name. */
+  ownerName: string | null;
+  at: string | null;
+};
+
+/**
+ * The ride home as timeline rows, placed after «إنهاء الخدمة»: the return
+ * driver's «رجعت للأخصائية» and her «ركبت مع السائق للرجوع», per specialist.
+ *
+ * Never the current step and never holding up the visit. Empty before the
+ * service starts, when nobody takes her home, and from an older server.
+ */
+export function returnTimelineStepsOf(
+  order: Pick<
+    OrderSummary,
+    | "field_progress" | "trip_type" | "driver_id" | "driver_name"
+    | "specialist_id" | "specialist_name" | "second_specialist_id" | "second_specialist_name"
+    | "return_driver_id" | "return_driver_name"
+    | "second_return_driver_id" | "second_return_driver_name"
+  >,
+): ReturnTimelineStep[] {
+  const progress = order.field_progress;
+  if (!progress?.serviceStartedAt) return [];
+  const shared = order.return_driver_id
+    ? { id: order.return_driver_id, name: order.return_driver_name ?? null }
+    : order.trip_type === "round_trip" && order.driver_id
+      ? { id: order.driver_id, name: order.driver_name ?? null }
+      : null;
+  const second = order.second_return_driver_id
+    ? { id: order.second_return_driver_id, name: order.second_return_driver_name ?? null }
+    : shared;
+  const both = Boolean(order.specialist_id && order.second_specialist_id);
+  const slots = [
+    order.specialist_id && shared
+      ? {
+          key: "first",
+          specialist: order.specialist_name ?? null,
+          driver: shared,
+          arrivedAt: progress.driverReturnArrivedAt,
+          pickedUpAt: progress.specialistReturnPickupAt,
+        }
+      : null,
+    order.second_specialist_id && second
+      ? {
+          key: "second",
+          specialist: order.second_specialist_name ?? null,
+          driver: second,
+          arrivedAt: progress.secondDriverReturnArrivedAt,
+          pickedUpAt: progress.secondSpecialistReturnPickupAt,
+        }
+      : null,
+  ].filter((slot): slot is NonNullable<typeof slot> => Boolean(slot));
+  // One driver taking both home taps once; show his arrival once.
+  const sameDriver = slots.length === 2 && slots[0]!.driver.id === slots[1]!.driver.id;
+  return slots.flatMap((slot, index) => {
+    const suffix = both && slot.specialist ? ` (${slot.specialist})` : "";
+    const rows: ReturnTimelineStep[] = [];
+    if (slot.arrivedAt !== undefined && !(sameDriver && index === 1)) {
+      rows.push({
+        id: `return_arrival_${slot.key}`,
+        label: `رجعت للأخصائية${sameDriver ? "" : suffix}`,
+        owner: "driver",
+        ownerName: slot.driver.name,
+        at: slot.arrivedAt ?? (sameDriver ? slots[1]!.arrivedAt ?? null : null),
+      });
+    }
+    if (slot.pickedUpAt !== undefined) {
+      rows.push({
+        id: `return_pickup_${slot.key}`,
+        label: `ركبت مع السائق للرجوع${suffix}`,
+        owner: "specialist",
+        ownerName: slot.specialist,
+        at: slot.pickedUpAt ?? null,
+      });
+    }
+    return rows;
+  });
+}
+
 /**
  * Is this order late enough to say so out loud?
  *

@@ -577,6 +577,8 @@ const ORDER_STEP_COPY: Record<
   driver_return: ({ driver }) => `${driver} أنهى الرحلة وعاد.`,
   confirm_return_pickup: ({ driver, specialist }) =>
     `${specialist} ركبت مع ${driver} للعودة.`,
+  confirm_return_arrival: ({ driver, specialist }) =>
+    `${driver} رجع عند العميلة ليأخذ ${specialist}.`,
 };
 
 /**

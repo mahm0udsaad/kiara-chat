@@ -539,6 +539,26 @@ export type OperationsPerson = {
   serviceTiming?: SpecialistServiceTiming | null;
   /** A driver's kilometres from the orders' distance bands; absent from an older server. */
   distance?: DriverDistance | null;
+  /** A specialist's days, first service start to last service end; absent from an older server. */
+  workHours?: WorkHoursSummary | null;
+};
+
+export type WorkDay = {
+  /** YYYY-MM-DD in Riyadh. */
+  day: string;
+  startAt: string;
+  endAt: string;
+  minutes: number;
+  visits: number;
+  /** Both ends came from her own taps, not the bookings. */
+  fromTaps: boolean;
+};
+
+export type WorkHoursSummary = {
+  days: WorkDay[];
+  totalMinutes: number;
+  averageMinutes: number | null;
+  longestMinutes: number | null;
 };
 
 /**
@@ -1401,7 +1421,9 @@ export type FieldOrderAction =
   | "complete_order"
   | "driver_return"
   /** The specialist's own, after the chain: see {@link FieldOrder.returnPickup}. */
-  | "confirm_return_pickup";
+  | "confirm_return_pickup"
+  /** The return driver's, beside the chain: see {@link FieldOrder.returnArrival}. */
+  | "confirm_return_arrival";
 
 export type FieldOrderListView = "today" | "upcoming" | "previous" | "done";
 
@@ -1418,6 +1440,9 @@ export type FieldOrderProgress = {
   /** Each specialist in the car that takes her home; absent from an older server. */
   specialistReturnPickupAt?: string | null;
   secondSpecialistReturnPickupAt?: string | null;
+  /** «رجعت للأخصائية»: her return driver back at the door; absent from an older server. */
+  driverReturnArrivedAt?: string | null;
+  secondDriverReturnArrivedAt?: string | null;
   lastActivityAt: string;
   lastReminderAt: string | null;
   version: number;
@@ -1515,6 +1540,12 @@ export type FieldOrder = {
    * older server.
    */
   returnPickup?: { at: string | null; canAct: boolean; driverName: string | null } | null;
+  /**
+   * The return driver's «رجعت للأخصائية», open from the start of the service.
+   * Null for specialists and drivers who take nobody home; absent from an
+   * older server.
+   */
+  returnArrival?: { at: string | null; canAct: boolean; specialistNames: string[] } | null;
   /** Driver may cancel after accepting, until the specialist confirms pickup. */
   canCancel: boolean;
   /**

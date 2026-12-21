@@ -24,6 +24,7 @@ const ACTIONS = new Set<FieldOrderAction>([
   "complete_order",
   "driver_return",
   "confirm_return_pickup",
+  "confirm_return_arrival",
 ]);
 
 export async function GET(
@@ -115,13 +116,20 @@ export async function POST(
             driverName: order.returnPickup?.driverName ?? null,
             specialistName: auth.session.displayName,
           }
-        : { driverName: order.driverName, specialistName: order.specialistName }),
+        : action === "confirm_return_arrival"
+          ? {
+              driverName: auth.session.displayName,
+              specialistName: order.returnArrival?.specialistNames.join(" و") || null,
+            }
+          : { driverName: order.driverName, specialistName: order.specialistName }),
       completionOutcome,
       completionNote,
     });
     // Nobody in the field has a next step because she got in the car, and the
     // driver was already told to close his trip when the service ended.
-    if (action === "confirm_return_pickup") return mobileData({ order });
+    if (action === "confirm_return_pickup" || action === "confirm_return_arrival") {
+      return mobileData({ order });
+    }
     try {
       if (action === "driver_arrived") {
         // The required arrival step hands the order to the specialist. Use the

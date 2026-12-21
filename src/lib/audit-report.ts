@@ -104,6 +104,7 @@ const FIELD_STEP_LABEL: Record<string, string> = {
   complete_order: "أُنهيت الخدمة",
   driver_return: "انتهت الرحلة والعودة",
   confirm_return_pickup: "ركبت الأخصائية مع سائق العودة",
+  confirm_return_arrival: "رجع السائق للأخصائية",
   cancelled_by_driver: "ألغى السائق الطلب",
   reminder_sent: "أُرسل تذكير",
 };

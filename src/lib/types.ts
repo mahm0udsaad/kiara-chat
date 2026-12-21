@@ -172,6 +172,12 @@ export interface FieldOrderProgressState {
    */
   specialistReturnPickupAt: string | null;
   secondSpecialistReturnPickupAt: string | null;
+  /**
+   * «رجعت للأخصائية»: her return driver back at the customer's door, one per
+   * specialist. Evidence beside the chain, like her ride-home tap.
+   */
+  driverReturnArrivedAt: string | null;
+  secondDriverReturnArrivedAt: string | null;
   lastActivityAt: string;
   lastReminderAt: string | null;
   version: number;

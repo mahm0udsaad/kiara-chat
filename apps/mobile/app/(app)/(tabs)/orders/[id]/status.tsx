@@ -25,6 +25,7 @@ import { hitSize, radius, rtlText, spacing, type } from "@/constants/theme";
 import {
   executionIsStalled,
   executionStateOf,
+  returnTimelineStepsOf,
   ROLE_LABEL,
   stalledLabel,
   type ExecutionState,
@@ -55,14 +56,17 @@ function TimelineRow({
   isLast,
   driverName,
   specialistName,
+  ownerName,
 }: {
-  step: ExecutionStep;
+  step: Pick<ExecutionStep, "label" | "owner" | "at" | "done" | "current">;
   isLast: boolean;
   driverName: string | null;
   specialistName: string | null;
+  /** Overrides the order's names, for ride-home rows done by someone else. */
+  ownerName?: string | null;
 }) {
   const { colors } = useTheme();
-  const owner = step.owner === "driver" ? driverName : specialistName;
+  const owner = ownerName ?? (step.owner === "driver" ? driverName : specialistName);
   const tone = step.done
     ? colors.success
     : step.current
@@ -321,6 +325,16 @@ export default function OrderStatusScreen() {
 
   const order = detail.data.order;
   const execution = executionStateOf(order);
+  // The ride home sits after «إنهاء الخدمة», before the driver closes his trip.
+  const returnRows = returnTimelineStepsOf(order).map((row) => ({
+    key: row.id,
+    step: { label: row.label, owner: row.owner, at: row.at, done: Boolean(row.at), current: false },
+    ownerName: row.ownerName,
+  }));
+  const timeline = execution.steps.flatMap((step) => [
+    { key: step.id as string, step, ownerName: undefined as string | null | undefined },
+    ...(step.id === "complete_order" ? returnRows : []),
+  ]);
   const stalled = executionIsStalled(execution);
   const legs = fieldLegsOf(order.field_progress, order.sent_at);
   const context = reminder.data?.reminder;
@@ -457,19 +471,26 @@ export default function OrderStatusScreen() {
 
       {/* Where the driver is and when he reaches the client. Its own request:
           a tracking failure stays inside this card. */}
-      {order.driver_id ? <DriverTrackingCard orderId={order.id} /> : null}
+      {order.driver_id ? (
+        <DriverTrackingCard
+          orderId={order.id}
+          specialistName={order.specialist_name}
+          clientName={order.customer_name}
+        />
+      ) : null}
 
       {/* The chain itself. */}
       <View style={{ gap: spacing.sm }}>
         <SectionHeader title="خطوات التنفيذ" />
         <Card>
-          {execution.steps.map((step, index) => (
+          {timeline.map((row, index) => (
             <TimelineRow
-              key={step.id}
-              step={step}
-              isLast={index === execution.steps.length - 1}
+              key={row.key}
+              step={row.step}
+              isLast={index === timeline.length - 1}
               driverName={order.driver_name}
               specialistName={order.specialist_name}
+              ownerName={row.ownerName}
             />
           ))}
         </Card>

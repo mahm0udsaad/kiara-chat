@@ -174,6 +174,10 @@ export async function getFieldAudit(orderId: string): Promise<FieldAudit | null>
       (row.specialist_return_pickup_at as string | null) ?? null,
     secondSpecialistReturnPickupAt:
       (row.second_specialist_return_pickup_at as string | null) ?? null,
+    driverReturnArrivedAt:
+      (row.driver_return_arrived_at as string | null) ?? null,
+    secondDriverReturnArrivedAt:
+      (row.second_driver_return_arrived_at as string | null) ?? null,
     lastActivityAt: (row.last_activity_at as string | null) ?? "",
     lastReminderAt: (row.last_reminder_at as string | null) ?? null,
     version: Number(row.version) || 0,

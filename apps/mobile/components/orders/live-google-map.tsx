@@ -12,6 +12,7 @@ export function LiveGoogleMap(_props: {
   places: { start: GeoPoint | null; specialist: GeoPoint | null; client: GeoPoint | null };
   latest: GeoPoint | null;
   live: boolean;
+  names?: { driver?: string | null; specialist?: string | null; client?: string | null };
 }) {
   return null;
 }

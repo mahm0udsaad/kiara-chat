@@ -136,6 +136,19 @@ function hoursLabel(minutes: number) {
   return decimalFormatter.format(minutes / 60);
 }
 
+/** First service start to last service end, per day, gaps included. */
+function WorkHoursCell({ summary }: { summary: OperationsReport["people"]["specialist"][number]["workHours"] | undefined }) {
+  if (!summary?.days.length) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="space-y-0.5 tabular-nums">
+      <div className="font-medium">{hoursLabel(summary.totalMinutes)} س</div>
+      <div className="text-xs text-muted-foreground">
+        {numberFormatter.format(summary.days.length)} يوم · متوسط {hoursLabel(summary.averageMinutes ?? 0)} س
+      </div>
+    </div>
+  );
+}
+
 /**
  * A leg reads in minutes until that stops being legible. "١٣٥ د" makes the
  * owner do the division; past two hours she wants "٢.٣ س".
@@ -754,7 +767,7 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
             الطلب متعدد الخدمات يُحسب زيارة واحدة، بينما الساعات تجمع مدة كل خدمة فعلية.
             {role === "driver"
               ? " الكيلومترات من كيلو الحي في الطلب: ذهاب وعودة بسائق واحد = ضعف الكيلو، وذهاب فقط أو مشوار عودة = الكيلو مرة."
-              : null}
+              : " ساعات العمل لكل يوم من بدء أول خدمة إلى إنهاء آخر خدمة، والفراغ بين الحجوزات محسوب."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -773,7 +786,9 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                     <TableHead className="text-center">تأخر عند العميلة</TableHead>
                     <TableHead className="text-center">انتظار العودة</TableHead>
                   </>
-                ) : null}
+                ) : (
+                  <TableHead className="text-center">ساعات العمل</TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -799,7 +814,9 @@ export function OperationsReportClient({ initialReport }: { initialReport: Opera
                       <TableCell className="text-center"><LatenessCell summary={person.lateness?.client} /></TableCell>
                       <TableCell className="text-center"><ReturnWaitSummaryCell summary={person.returnWait} /></TableCell>
                     </>
-                  ) : null}
+                  ) : (
+                    <TableCell className="text-center"><WorkHoursCell summary={person.workHours} /></TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>

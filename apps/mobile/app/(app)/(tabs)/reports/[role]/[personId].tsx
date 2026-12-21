@@ -27,6 +27,7 @@ import {
   visitsByDay,
   type DriverTripFilter,
 } from "@/lib/operations-report";
+import { formatters } from "@/lib/format";
 import { useBootstrap, useOperationsReport } from "@/lib/queries";
 import { useTheme } from "@/providers/theme-provider";
 import type { DriverStepSummary, OperationsRole } from "@/types/api";
@@ -218,6 +219,7 @@ export default function EmployeeReportScreen() {
   const returnWait = role === "driver" ? person?.returnWait ?? null : null;
   const returnWaitMinutes = report.data?.driverStepRules?.returnWaitMinutes ?? null;
   const serviceTiming = role === "specialist" ? person?.serviceTiming ?? null : null;
+  const workHours = role === "specialist" ? person?.workHours ?? null : null;
   const toleranceMinutes = report.data?.serviceToleranceMinutes ?? 0;
   const count = (filter: DriverTripFilter) =>
     visits.filter((visit) => matchesDriverTripFilter(visit, filter)).length;
@@ -384,6 +386,47 @@ export default function EmployeeReportScreen() {
                   {toleranceMinutes
                     ? `، مع سماح ${reportInteger.format(toleranceMinutes)} دقيقة قبله أو بعده.`
                     : " بالدقيقة: بعده ولو بدقيقة تأخير، وقبله بدقيقة إنهاء مبكر."}
+                </Text>
+              </Card>
+            ) : null}
+
+            {workHours ? (
+              <Card>
+                <Text style={{ ...type.headline, ...rtlText, color: colors.text }}>ساعات العمل</Text>
+                {workHours.days.length ? (
+                  <>
+                    <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: spacing.sm }}>
+                      <Metric icon="clock" label="مجموع الساعات" value={`${reportDecimal.format(workHours.totalMinutes / 60)} س`} />
+                      <Metric icon="calendar" label="أيام العمل" value={reportInteger.format(workHours.days.length)} />
+                      <Metric icon="chart.bar" label="متوسط اليوم" value={`${reportDecimal.format((workHours.averageMinutes ?? 0) / 60)} س`} />
+                    </View>
+                    {[...workHours.days].reverse().map((day) => (
+                      <View
+                        key={day.day}
+                        style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", gap: spacing.sm }}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={{ ...type.calloutStrong, ...rtlText, color: colors.text }}>
+                            {dayLabel.format(new Date(`${day.day}T12:00:00+03:00`))}
+                          </Text>
+                          <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: colors.textSecondary }}>
+                            {formatters.time.format(new Date(day.startAt))} ← {formatters.time.format(new Date(day.endAt))} · {reportInteger.format(day.visits)} زيارة
+                            {day.fromTaps ? "" : " · من أوقات الحجز"}
+                          </Text>
+                        </View>
+                        <Text selectable style={{ ...type.headline, ...numeric, color: colors.brand }}>
+                          {reportDecimal.format(day.minutes / 60)} س
+                        </Text>
+                      </View>
+                    ))}
+                  </>
+                ) : (
+                  <Text style={{ ...type.body, ...rtlText, color: colors.textSecondary }}>
+                    لا توجد زيارات مكتملة خلال الفترة المختارة.
+                  </Text>
+                )}
+                <Text selectable style={{ ...type.caption, ...rtlText, color: colors.textTertiary }}>
+                  من بدء أول خدمة إلى إنهاء آخر خدمة في اليوم، والفراغ بين الحجوزات محسوب. بدون ضغطة «بدء الخدمة» أو «إنهاء الخدمة» يُستخدم وقت الحجز.
                 </Text>
               </Card>
             ) : null}

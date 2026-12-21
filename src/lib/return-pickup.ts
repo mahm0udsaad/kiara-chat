@@ -60,6 +60,33 @@ export function returnPickupOpen(
   );
 }
 
+/**
+ * A service that started this long ago and was never closed no longer takes
+ * the driver's «رجعت للأخصائية». Mirrored in `kiara_command_driver_return_arrived`.
+ */
+export const RETURN_ARRIVAL_OPEN_SERVICE_HOURS = 12;
+
+/**
+ * Whether the return driver's «رجعت للأخصائية» can still be made: from the
+ * start of the service (he may be waiting outside before she finishes) until
+ * the same window her own tap has after the end.
+ */
+export function returnArrivalOpen(
+  serviceStartedAt: string | null,
+  completedAt: string | null,
+  arrivedAt: string | null,
+  nowMs: number,
+): boolean {
+  if (!serviceStartedAt || arrivedAt) return false;
+  const startedMs = Date.parse(serviceStartedAt);
+  if (!Number.isFinite(startedMs)) return false;
+  if (completedAt) {
+    const endedMs = Date.parse(completedAt);
+    return Number.isFinite(endedMs) && nowMs - endedMs <= RETURN_PICKUP_WINDOW_MINUTES * 60_000;
+  }
+  return nowMs - startedMs <= RETURN_ARRIVAL_OPEN_SERVICE_HOURS * 3_600_000;
+}
+
 export type ReturnWaitStatus =
   | "on_time"
   | "late"

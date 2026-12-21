@@ -232,6 +232,8 @@ function ProgressRail({ order }: { order: FieldOrder }) {
   // Her rail ends with her own ride home. It takes the place of the driver's
   // closing tap, which is his to make, so the row stays at seven.
   const ownReturn = order.returnPickup ?? null;
+  // A return driver's rail has his «رجعت للأخصائية» before he closes the trip.
+  const arrival = order.returnArrival ?? null;
   const stepLabels = [
     t("stepConfirmRide"),
     t("stepDriverArrived"),
@@ -239,6 +241,7 @@ function ProgressRail({ order }: { order: FieldOrder }) {
     t("stepClientArrived"),
     t("stepStartService"),
     t("stepCompleteService"),
+    ...(arrival ? [t("stepReturnArrival")] : []),
     ownReturn ? t("stepReturnPickup") : t("stepDriverReturn"),
   ];
   const done = [
@@ -248,6 +251,7 @@ function ProgressRail({ order }: { order: FieldOrder }) {
     Boolean(order.progress.driverClientArrivedAt),
     Boolean(order.progress.serviceStartedAt),
     Boolean(order.progress.completedAt),
+    ...(arrival ? [Boolean(arrival.at)] : []),
     Boolean(ownReturn ? ownReturn.at : order.progress.driverReturnedAt),
   ];
   return (
@@ -454,8 +458,14 @@ export default function FieldOrderDetailScreen() {
   // Her ride home comes after the chain, whether or not the driver has already
   // closed his trip.
   const awaitingReturnPickup = order.returnPickup?.canAct === true;
-  const next = awaitingReturnPickup ? "confirm_return_pickup" : order.nextAction;
-  const canAct = awaitingReturnPickup || order.canAct;
+  // His «رجعت للأخصائية» comes before he closes the trip, from the start of the service.
+  const awaitingReturnArrival = order.returnArrival?.canAct === true;
+  const next = awaitingReturnPickup
+    ? "confirm_return_pickup"
+    : awaitingReturnArrival
+      ? "confirm_return_arrival"
+      : order.nextAction;
+  const canAct = awaitingReturnPickup || awaitingReturnArrival || order.canAct;
   const closed = Boolean(order.progress.driverReturnedAt) && !awaitingReturnPickup;
   const confirm = () => {
     if (!next) return;

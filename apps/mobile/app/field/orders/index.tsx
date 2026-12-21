@@ -18,8 +18,13 @@ function OrderCard({ order }: { order: FieldOrder }) {
   const { actionLabel, duration, formatTime, isRtl, relativeDay, rowDirection, t, textStyle } = useFieldI18n();
   // Her ride home comes after the chain, even when the driver has closed his trip.
   const awaitingReturnPickup = order.returnPickup?.canAct === true;
-  const next = awaitingReturnPickup ? "confirm_return_pickup" : order.nextAction;
-  const canAct = awaitingReturnPickup || order.canAct;
+  const awaitingReturnArrival = order.returnArrival?.canAct === true;
+  const next = awaitingReturnPickup
+    ? "confirm_return_pickup"
+    : awaitingReturnArrival
+      ? "confirm_return_arrival"
+      : order.nextAction;
+  const canAct = awaitingReturnPickup || awaitingReturnArrival || order.canAct;
   // The visit is fully closed only once the driver confirms the return trip.
   const completed = Boolean(order.progress.driverReturnedAt) && !awaitingReturnPickup;
   const cancelled = order.status === "cancelled";

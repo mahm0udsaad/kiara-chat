@@ -137,6 +137,7 @@ async function driverReport({ order = {}, progress = {}, allowed = 15 } = {}) {
     "@/lib/tap-locations": { tapLocationsFor: async () => new Map() },
     "@/lib/field-timings": load("src/lib/field-timings.ts"),
     "@/lib/service-timing": load("src/lib/service-timing.ts"),
+    "./work-span": load("src/lib/work-span.ts"),
     "@/lib/trip-distance": load("src/lib/trip-distance.ts"),
     "@/lib/return-pickup": lib,
   });

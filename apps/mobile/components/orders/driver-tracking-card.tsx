@@ -261,7 +261,16 @@ function MilestoneRow({ milestone, last }: { milestone: TrackingMilestone; last:
   );
 }
 
-export function DriverTrackingCard({ orderId }: { orderId: string }) {
+export function DriverTrackingCard({
+  orderId,
+  specialistName,
+  clientName,
+}: {
+  orderId: string;
+  /** Tags on the map's pins; the tracking reply carries only the driver's name. */
+  specialistName?: string | null;
+  clientName?: string | null;
+}) {
   const { colors } = useTheme();
   const router = useRouter();
   const query = useOrderTracking(orderId);
@@ -352,7 +361,13 @@ export function DriverTrackingCard({ orderId }: { orderId: string }) {
           <>
             {liveGoogleMapAvailable &&
             (tracking.points.length || latest || tracking.places.client || tracking.places.specialist) ? (
-              <LiveGoogleMap points={tracking.points} places={tracking.places} latest={latest} live={live} />
+              <LiveGoogleMap
+                points={tracking.points}
+                places={tracking.places}
+                latest={latest}
+                live={live}
+                names={{ driver: tracking.driver?.name, specialist: specialistName, client: clientName }}
+              />
             ) : (
             <TripPathCanvas
               points={tracking.points}

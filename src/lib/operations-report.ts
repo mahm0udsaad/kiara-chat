@@ -6,6 +6,7 @@ import {
   type DriverLateness,
   type DriverTripSteps,
 } from "@/lib/driver-steps";
+import { workHoursOf, type WorkHoursSummary } from "./work-span";
 import { tapLocationsFor } from "@/lib/tap-locations";
 import {
   averageFieldLegs,
@@ -56,6 +57,8 @@ export type OperationsPerson = {
   serviceTiming: SpecialistServiceTiming | null;
   /** Kilometres from the orders' distance bands; null for specialists. */
   distance: DriverDistance | null;
+  /** A specialist's day from first service start to last service end; null for drivers. */
+  workHours: WorkHoursSummary | null;
 };
 
 export type OperationsEvent = {
@@ -183,6 +186,8 @@ type ProgressRow = {
   /** Absent until `20261219150000_specialist_return_pickup` has run. */
   specialist_return_pickup_at?: string | null;
   second_specialist_return_pickup_at?: string | null;
+  driver_return_arrived_at?: string | null;
+  second_driver_return_arrived_at?: string | null;
 };
 type ReservationRow = {
   source_id: string;
@@ -295,6 +300,7 @@ function buildPeople(
       completedMinutes: 0,
       lateness: null,
       returnWait: null,
+      workHours: null,
       serviceTiming: null,
       distance: null,
     };
@@ -315,6 +321,7 @@ function buildPeople(
       completedMinutes: 0,
       lateness: null,
       returnWait: null,
+      workHours: null,
       serviceTiming: null,
       distance: null,
     });
@@ -588,6 +595,8 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
             driverReturnedAt: row.driver_returned_at,
             specialistReturnPickupAt: row.specialist_return_pickup_at ?? null,
             secondSpecialistReturnPickupAt: row.second_specialist_return_pickup_at ?? null,
+            driverReturnArrivedAt: row.driver_return_arrived_at ?? null,
+            secondDriverReturnArrivedAt: row.second_driver_return_arrived_at ?? null,
             lastActivityAt: "",
             lastReminderAt: null,
             version: 0,
@@ -877,6 +886,7 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
   }
   for (const person of specialistPeople.people) {
     person.serviceTiming = specialistServiceTiming(specialistEvents, person.id);
+    person.workHours = workHoursOf(specialistEvents, person.id);
   }
   const byArrival = (a: OperationsEvent, b: OperationsEvent) => a.arrivalAt.localeCompare(b.arrivalAt);
 
