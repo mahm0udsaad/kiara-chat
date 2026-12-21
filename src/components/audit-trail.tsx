@@ -258,7 +258,7 @@ function PunctualityEvidence({ value }: { value: OrderAuditLog["punctuality"] })
       </div>
       <p className="text-xs text-muted-foreground">
         {value.specialistClientDistanceMetres === null ? "المسار غير متاح" : `${distanceLabel(value.specialistClientDistanceMetres)} · ${Math.ceil((value.specialistClientDurationSeconds ?? 0) / 60)} د`}
-        {` · ${value.routeSource === "osrm" ? "OSRM" : "Haversine احتياطي"} · سماح ${value.graceMinutes} د · نطاق ${value.geofenceMetres} م`}
+        {` · ${value.routeSource === "osrm" ? "مسار الطريق" : "تقدير بخط مستقيم"} · سماح ${value.graceMinutes} د · نطاق ${value.geofenceMetres} م`}
       </p>
       <ul className="divide-y rounded-md border px-3">
         {milestones.map(([label, planned, actual]) => (

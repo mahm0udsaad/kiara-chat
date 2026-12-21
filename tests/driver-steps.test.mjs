@@ -88,8 +88,9 @@ describe("driver lateness summary", () => {
       trip({ driverArrivedAt: at(0), driverClientArrivedAt: null }),
     ]);
     expect(summary.trips).toBe(5);
-    expect(summary.client).toEqual({ onTime: 1, late: 3, missing: 1, medianLateMinutes: 20 });
-    expect(summary.specialist).toEqual({ onTime: 4, late: 1, missing: 0, medianLateMinutes: 30 });
+    expect(summary.client).toEqual({ onTime: 1, late: 3, missing: 1, medianLateMinutes: 20, location: { located: 0, far: 0, unknown: 0, medianMetres: null } });
+    // No positions were loaded for these trips, so no tap has a location.
+    expect(summary.specialist).toEqual({ onTime: 4, late: 1, missing: 0, medianLateMinutes: 30, location: { located: 0, far: 0, unknown: 0, medianMetres: null } });
   });
 
   test("an even number of late steps takes the middle of the two", () => {

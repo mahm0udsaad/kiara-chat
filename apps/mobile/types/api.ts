@@ -579,6 +579,34 @@ export type SpecialistServiceTiming = {
 export type DriverStepStatus = "on_time" | "late" | "missing" | "upcoming";
 
 /** One of the driver's arrival confirmations against the time he was due. */
+/**
+ * Where the driver's phone was when he tapped a step, from the trip GPS
+ * (never asked for at tap time). Distance is a straight line to the pin.
+ */
+export type TapLocation = {
+  status: "located" | "no_gps" | "no_fix_near_tap";
+  fix: {
+    lat: number;
+    lng: number;
+    accuracyMetres: number | null;
+    capturedAt: string;
+    /** Negative when the fix came before the tap. */
+    secondsFromTap: number;
+  } | null;
+  target: { lat: number; lng: number } | null;
+  distanceMetres: number | null;
+  far: boolean | null;
+  /** Server path of a map picture, signed; null when maps are off. */
+  mapPath: string | null;
+};
+
+export type TapLocationSummary = {
+  located: number;
+  far: number;
+  unknown: number;
+  medianMetres: number | null;
+};
+
 export type DriverStep = {
   dueAt: string;
   at: string | null;
@@ -586,6 +614,8 @@ export type DriverStep = {
   status: DriverStepStatus;
   /** Minutes past `dueAt`, set only when late. */
   lateMinutes: number | null;
+  /** Null when not tapped; absent from an older server. */
+  location?: TapLocation | null;
 };
 
 export type DriverTripSteps = {
@@ -599,6 +629,8 @@ export type DriverStepSummary = {
   late: number;
   missing: number;
   medianLateMinutes: number | null;
+  /** Absent from an older server. */
+  location?: TapLocationSummary;
 };
 
 export type DriverLateness = {

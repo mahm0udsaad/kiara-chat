@@ -128,7 +128,13 @@ async function driverReport({ order = {}, progress = {}, allowed = 15 } = {}) {
     "@/lib/tenant": { KIARA_RESTAURANT_ID: "tenant" },
     "@/lib/paged-rows": { pageRowsByDay: async (from, to, run) => (await run(from, to, 0, 999)).data },
     "@/lib/punctuality-core": { isLateClassification: () => false },
-    "@/lib/driver-steps": load("src/lib/driver-steps.ts"),
+    "@/lib/driver-steps": load("src/lib/driver-steps.ts", {
+      "./tap-snapshot": load("src/lib/tap-snapshot.ts", {
+        "./punctuality-core": load("src/lib/punctuality-core.ts"),
+      }),
+    }),
+    // No trip GPS in these trips: every tap reads as "no position loaded".
+    "@/lib/tap-locations": { tapLocationsFor: async () => new Map() },
     "@/lib/field-timings": load("src/lib/field-timings.ts"),
     "@/lib/service-timing": load("src/lib/service-timing.ts"),
     "@/lib/trip-distance": load("src/lib/trip-distance.ts"),

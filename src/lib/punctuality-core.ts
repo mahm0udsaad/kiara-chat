@@ -13,7 +13,8 @@ export type Point = { lat: number; lng: number };
 export type RouteEstimate = {
   distanceMetres: number;
   durationSeconds: number;
-  source: "osrm" | "haversine";
+  /** "google" and "osrm" are both real road routes; "haversine" is the straight-line guess. */
+  source: "google" | "osrm" | "haversine";
 };
 
 export function metresBetween(a: Point, b: Point): number {

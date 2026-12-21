@@ -6,6 +6,8 @@ import type {
   OperationsRole,
   ReturnWait,
   ServiceTiming,
+  TapLocation,
+  TapLocationSummary,
 } from "@/types/api";
 
 export type ReportPeriod = "today" | "month" | "week";
@@ -156,6 +158,48 @@ export function driverStepVerdict(step: DriverStep): {
   if (step.status === "on_time") return { label: "في الموعد", tone: "success" };
   if (step.status === "missing") return { label: "لم يُسجَّل", tone: "warning" };
   return { label: "لم يحن موعده", tone: "neutral" };
+}
+
+/** "80 م" under a kilometre, "1.4 كم" above. */
+export function metresLabel(metres: number): string {
+  if (metres < 1000) return `${reportInteger.format(Math.round(metres / 10) * 10)} م`;
+  return `${reportDecimal.format(metres / 1000)} كم`;
+}
+
+/**
+ * One line for where a step was tapped: at the place, how far away, or why
+ * there is no position. Null when the step carries no location (not tapped,
+ * or an older server).
+ */
+export function tapLocationLine(
+  location: TapLocation | null | undefined,
+  placeName: string,
+): { text: string; tone: "success" | "danger" | "neutral" } | null {
+  if (!location) return null;
+  if (location.status === "no_gps") {
+    return { text: "لا يوجد موقع لهذا المشوار (الموقع غير مفعّل عند السائق)", tone: "neutral" };
+  }
+  if (location.status === "no_fix_near_tap") {
+    return { text: "لا يوجد موقع وقت الضغط", tone: "neutral" };
+  }
+  if (location.distanceMetres == null) {
+    return { text: `موقعه وقت الضغط مسجّل · لا يوجد دبوس لموقع ${placeName}`, tone: "neutral" };
+  }
+  if (location.far) {
+    return { text: `ضغط وهو على بعد ${metresLabel(location.distanceMetres)} من ${placeName}`, tone: "danger" };
+  }
+  return { text: `ضغط عند ${placeName} (على بعد ${metresLabel(location.distanceMetres)})`, tone: "success" };
+}
+
+/** "3 بعيدة عن العميلة من 20 · 4 بلا موقع" over a range; null with nothing to say. */
+export function tapLocationSummaryLine(summary: TapLocationSummary | undefined, placeName: string): string | null {
+  if (!summary || !(summary.located + summary.unknown)) return null;
+  const parts = [
+    `مكان الضغط: ${reportInteger.format(summary.far)} بعيدة عن ${placeName} من ${reportInteger.format(summary.located)} بموقع`,
+  ];
+  if (summary.medianMetres != null) parts.push(`المعتاد ${metresLabel(summary.medianMetres)}`);
+  if (summary.unknown) parts.push(`${reportInteger.format(summary.unknown)} بلا موقع`);
+  return parts.join(" · ");
 }
 
 /** How long she waited for the return driver. A tap never made is not lateness. */

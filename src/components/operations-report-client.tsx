@@ -181,12 +181,63 @@ function LatenessCell({ summary }: { summary: DriverStepSummary | undefined }) {
           {numberFormatter.format(summary.missing)} لم يُسجَّل
         </span>
       ) : null}
+      {summary.location && summary.location.located + summary.location.unknown ? (
+        <span className={cn("block text-xs", summary.location.far ? "text-destructive" : "text-muted-foreground")}>
+          {numberFormatter.format(summary.location.far)} ضغطة بعيدة من {numberFormatter.format(summary.location.located)} بموقع
+          {summary.location.unknown ? ` · ${numberFormatter.format(summary.location.unknown)} بلا موقع` : ""}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function metresLabel(metres: number) {
+  return metres < 1000
+    ? `${numberFormatter.format(Math.round(metres / 10) * 10)} م`
+    : `${(metres / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} كم`;
+}
+
+/** Where his phone was when he tapped, from the trip GPS; nothing when not tapped. */
+function TapLocationLine({ location, placeName }: { location: DriverStep["location"]; placeName: string }) {
+  if (!location) return null;
+  const text =
+    location.status === "no_gps"
+      ? "لا يوجد موقع للمشوار"
+      : location.status === "no_fix_near_tap"
+        ? "لا يوجد موقع وقت الضغط"
+        : location.distanceMetres == null
+          ? `موقعه مسجّل · لا يوجد دبوس لـ${placeName}`
+          : location.far
+            ? `ضغط على بعد ${metresLabel(location.distanceMetres)} من ${placeName}`
+            : `ضغط عند ${placeName} (${metresLabel(location.distanceMetres)})`;
+  const fix = location.fix;
+  return (
+    <span className={cn("mt-1 block text-xs", location.far ? "font-medium text-destructive" : location.distanceMetres != null ? "text-emerald-700" : "text-muted-foreground")}>
+      {text}
+      {fix ? (
+        <span className="block">
+          {location.mapPath ? (
+            <a className="text-primary underline-offset-2 hover:underline" href={location.mapPath} target="_blank" rel="noreferrer">
+              الخريطة
+            </a>
+          ) : null}
+          {location.mapPath ? " · " : null}
+          <a
+            className="text-primary underline-offset-2 hover:underline"
+            href={`https://www.google.com/maps/search/?api=1&query=${fix.lat},${fix.lng}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            مكانه في خرائط Google
+          </a>
+        </span>
+      ) : null}
     </span>
   );
 }
 
 /** One arrival confirmation: when it was due, when he tapped it, the verdict. */
-function StepCell({ step }: { step: DriverStep | undefined }) {
+function StepCell({ step, placeName }: { step: DriverStep | undefined; placeName: string }) {
   if (!step) return <span className="text-muted-foreground">—</span>;
   return (
     <span className="tabular-nums">
@@ -201,6 +252,7 @@ function StepCell({ step }: { step: DriverStep | undefined }) {
         المطلوب {timeFormatter.format(new Date(step.dueAt))}
         {step.at ? ` · ضغط ${timeFormatter.format(new Date(step.at))}` : ""}
       </span>
+      <TapLocationLine location={step.location} placeName={placeName} />
     </span>
   );
 }
@@ -393,8 +445,8 @@ function DriverTrips({ report }: { report: OperationsReport }) {
                     )}
                   </TableCell>
                   <TableCell className="text-center tabular-nums">{kmLabel(event.tripKm)}</TableCell>
-                  <TableCell><StepCell step={event.driverSteps?.specialist} /></TableCell>
-                  <TableCell><StepCell step={event.driverSteps?.client} /></TableCell>
+                  <TableCell><StepCell step={event.driverSteps?.specialist} placeName="الأخصائية" /></TableCell>
+                  <TableCell><StepCell step={event.driverSteps?.client} placeName="العميلة" /></TableCell>
                   <TableCell><ReturnWaitCell waits={event.returnWaits} /></TableCell>
                 </TableRow>
               ))}

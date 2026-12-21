@@ -1,5 +1,6 @@
 import "server-only";
 
+import { googleRoute } from "@/lib/google-maps";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
 import type { FieldStaffSession } from "@/lib/field-staff";
@@ -76,7 +77,15 @@ export const TRACKING_STOP_CODES = ["TRIP_NOT_ACTIVE", "TRACKING_NOT_ENABLED"] a
 const PROGRESS_COLS =
   "driver_confirmed_at, driver_arrived_at, specialist_pickup_at, driver_client_arrived_at, service_started_at, completed_at";
 
+/**
+ * Road distance and time between two points: Google Routes when its key is
+ * set, then a self-hosted OSRM when `OSRM_BASE_URL` is, then the straight-line
+ * estimate. Every step down is silent, so a Google outage only makes the
+ * numbers rougher, never breaks a screen.
+ */
 export async function routeBetween(a: Point, b: Point, speedKph: number): Promise<RouteEstimate> {
+  const google = await googleRoute(a, b);
+  if (google) return { ...google, source: "google" };
   const base = process.env.OSRM_BASE_URL?.replace(/\/$/, "");
   if (!base) return haversineRoute(a, b, speedKph);
   const controller = new AbortController();
@@ -103,6 +112,15 @@ export async function routeBetween(a: Point, b: Point, speedKph: number): Promis
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The plan's route_source columns are checked to 'osrm' | 'haversine' and read
+ * as "road route" vs "straight-line guess". A Google route is a road route, so
+ * it is stored as 'osrm' rather than needing a migration before the key works.
+ */
+function routeSourceColumn(source: RouteEstimate["source"]): "osrm" | "haversine" {
+  return source === "haversine" ? "haversine" : "osrm";
 }
 
 /** Follows one redirect of a Google Maps short link to read the pin it hides. */
@@ -239,7 +257,7 @@ async function ensurePlan(orderId: string, config: Settings): Promise<Row | null
     client_longitude: clientPoint.lng,
     specialist_client_distance_metres: route.distanceMetres,
     specialist_client_duration_seconds: route.durationSeconds,
-    route_source: route.source,
+    route_source: routeSourceColumn(route.source),
     route_calculated_at: new Date().toISOString(),
     planned_specialist_arrival_at: new Date(plannedSpecialistMs).toISOString(),
     plan_signature: signature,
@@ -451,7 +469,7 @@ export async function recordDriverLocation(
     patch.driver_start_longitude = point.lng;
     patch.driver_start_route_distance_metres = startRoute.distanceMetres;
     patch.driver_start_route_duration_seconds = startRoute.durationSeconds;
-    patch.driver_start_route_source = startRoute.source;
+    patch.driver_start_route_source = routeSourceColumn(startRoute.source);
     patch.planned_driver_departure_at = new Date(
       Date.parse(String(plan.planned_specialist_arrival_at)) - startRoute.durationSeconds * 1_000,
     ).toISOString();

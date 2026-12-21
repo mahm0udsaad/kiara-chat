@@ -6,6 +6,7 @@ import {
   type DriverLateness,
   type DriverTripSteps,
 } from "@/lib/driver-steps";
+import { tapLocationsFor } from "@/lib/tap-locations";
 import {
   averageFieldLegs,
   fieldLegsOf,
@@ -834,6 +835,28 @@ export async function getOperationsReport(raw: OperationsReportInput): Promise<O
         serviceTiming: null,
       });
     }
+  }
+
+  // Where each arrival tap was made, from the trip GPS. Best effort: a report
+  // that cannot load positions still answers, just without them.
+  const outboundSteps = driverEvents.flatMap((event) =>
+    event.orderId && event.driverSteps ? [{ orderId: event.orderId, steps: event.driverSteps }] : [],
+  );
+  try {
+    const located = await tapLocationsFor(
+      outboundSteps.map(({ orderId, steps }) => ({
+        orderId,
+        specialistAt: steps.specialist.at,
+        clientAt: steps.client.at,
+      })),
+    );
+    for (const { orderId, steps } of outboundSteps) {
+      const found = located.get(orderId);
+      steps.specialist.location = found?.specialist ?? null;
+      steps.client.location = found?.client ?? null;
+    }
+  } catch (error) {
+    console.warn("[operations-report] tap locations unavailable", error);
   }
 
   addMetrics(specialistPeople.people, specialistEvents);

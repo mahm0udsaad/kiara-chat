@@ -42,6 +42,11 @@ type ApiEnvelope<T> = { data?: T; error?: { message?: string; code?: string } };
 const TIMEOUT_MS = 20_000;
 
 /** A model call sits inside this one; the server caps its own wait well below. */
+/** A same-origin server path (e.g. a signed map picture) as a full URL for <Image>. */
+export function apiAssetUrl(path: string): string {
+  return `${apiUrl}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export const AI_TIMEOUT_MS = 45_000;
 
 /**

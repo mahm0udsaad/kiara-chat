@@ -19,6 +19,8 @@
  * would otherwise speak for the whole month.
  */
 
+import { summarizeTapLocations, type TapLocationSummary, type TapSnapshot } from "./tap-snapshot";
+
 /** With no routed plan, the driver is due at the specialist this long before the appointment. */
 export const SPECIALIST_LEAD_MINUTES = 30;
 export const DEFAULT_GRACE_MINUTES = 5;
@@ -42,6 +44,12 @@ export type DriverStep = {
   status: DriverStepStatus;
   /** Minutes past `dueAt`, set only when the step is late. */
   lateMinutes: number | null;
+  /**
+   * Where his phone was when he tapped, from the trip GPS: see
+   * `tap-snapshot.ts`. Null when the step was not tapped; absent from a
+   * report that could not load positions.
+   */
+  location?: (TapSnapshot & { mapPath: string | null }) | null;
 };
 
 export type DriverTripSteps = {
@@ -57,6 +65,8 @@ export type DriverStepSummary = {
   missing: number;
   /** Median delay of the late ones, null when none were late. */
   medianLateMinutes: number | null;
+  /** Where the taps were made, from the trip GPS. */
+  location: TapLocationSummary;
 };
 
 export type DriverLateness = {
@@ -130,6 +140,7 @@ function summarizeStep(steps: DriverStep[]): DriverStepSummary {
       : delays.length % 2
         ? delays[middle]!
         : Math.round((delays[middle - 1]! + delays[middle]!) / 2),
+    location: summarizeTapLocations(steps.map((step) => step.location)),
   };
 }
 

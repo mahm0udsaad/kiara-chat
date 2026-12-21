@@ -313,10 +313,13 @@ async function drive(from: Point, to: Point, speed: { kph: number; live: boolean
   const route = await routeBetween(from, to, speed.kph);
   // A real road route keeps its own duration; the straight-line estimate is
   // re-timed with the speed this driver is actually making.
-  const seconds = route.source === "osrm" && !speed.live
+  // `osrm` below means "a real road route" (Google or OSRM): the apps already
+  // label that value «محسوب من الطريق», so old builds keep reading it right.
+  const road = route.source !== "haversine";
+  const seconds = road && !speed.live
     ? route.durationSeconds
     : Math.round(route.distanceMetres / (speed.kph / 3.6));
-  return { distanceMetres: route.distanceMetres, seconds, osrm: route.source === "osrm" };
+  return { distanceMetres: route.distanceMetres, seconds, osrm: road };
 }
 
 async function clientEtaFor(input: {

@@ -23,6 +23,7 @@ import {
   matchesDriverTripFilter,
   reportDecimal,
   reportInteger,
+  tapLocationSummaryLine,
   visitsByDay,
   type DriverTripFilter,
 } from "@/lib/operations-report";
@@ -138,6 +139,7 @@ function FeeRow({
 function LatenessRow({ title, summary }: { title: string; summary: DriverStepSummary }) {
   const { colors } = useTheme();
   const judged = summary.onTime + summary.late;
+  const locationLine = tapLocationSummaryLine(summary.location, "العميلة");
   return (
     <View style={{ gap: spacing.xs }}>
       <View style={{ flexDirection: "row-reverse", alignItems: "baseline", justifyContent: "space-between", gap: spacing.md }}>
@@ -152,6 +154,11 @@ function LatenessRow({ title, summary }: { title: string; summary: DriverStepSum
           : "لا يوجد تأخير مسجل"}
         {summary.missing ? ` · ${reportInteger.format(summary.missing)} لم يُسجَّل` : ""}
       </Text>
+      {locationLine ? (
+        <Text selectable style={{ ...type.caption, ...numeric, ...rtlText, color: summary.location?.far ? colors.danger : colors.textSecondary }}>
+          {locationLine}
+        </Text>
+      ) : null}
     </View>
   );
 }
