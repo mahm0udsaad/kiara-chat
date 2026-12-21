@@ -1013,6 +1013,42 @@ export type WhatsAppSender = {
   isDefault: boolean;
 };
 
+/** Live state of one OpenWA engine, including the short-lived QR when pairing. */
+export type WhatsAppEngineState = {
+  configured: boolean;
+  state: string;
+  number: string | null;
+  qrDataUrl: string | null;
+  qrUpdatedAt: number | null;
+  qrMaxAgeMs: number | null;
+};
+
+export type WhatsAppProviderState = {
+  configured: boolean;
+  provider: "twilio" | "meta";
+  number: string | null;
+  state: string;
+  error: string | null;
+};
+
+export type WhatsAppLinkedSender = {
+  id: string;
+  label: string;
+  phone: string | null;
+  enabled: boolean;
+  engine: WhatsAppEngineState;
+};
+
+/** Admin-only connection health used by the QR pairing screen. */
+export type WhatsAppConnectionState = {
+  openwa: WhatsAppEngineState;
+  twilio: WhatsAppProviderState;
+  meta: WhatsAppProviderState;
+  linkedSenders: WhatsAppLinkedSender[];
+  customerProvider: "openwa" | "twilio" | "meta";
+  inboxProvider: "openwa" | "twilio" | "meta";
+};
+
 /** Which number answers this customer, and whether the thread offers a choice. */
 export type ConversationSenderState = {
   senderAccountId: string;

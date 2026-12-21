@@ -187,6 +187,39 @@ export default function AccountScreen() {
         </View>
       ) : null}
 
+      {session.role === "admin" ? (
+        <View style={{ gap: spacing.sm }}>
+          <SectionHeader title="واتساب" />
+          <Card padded={false} style={{ paddingHorizontal: spacing.lg }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="ربط أرقام واتساب"
+              testID="account-whatsapp-connect"
+              onPress={() => router.push("/connect" as never)}
+              style={({ pressed }) => ({
+                minHeight: 64,
+                flexDirection: "row-reverse",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingVertical: spacing.md,
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: spacing.sm }}>
+                <IconSymbol name="qrcode" color={colors.brand} size={22} />
+                <View>
+                  <Text style={{ ...type.body, color: colors.text, ...rtlText }}>ربط أرقام واتساب</Text>
+                  <Text style={{ ...type.footnote, color: colors.textSecondary, ...rtlText }}>
+                    عرض حالة OpenWA وربط رقم عبر رمز QR
+                  </Text>
+                </View>
+              </View>
+              <IconSymbol name="chevron.left" color={colors.textTertiary} size={18} />
+            </Pressable>
+          </Card>
+        </View>
+      ) : null}
+
       {/* Admin-only: districts price every trip, so a wrong fare here lands
           on every order that picks the district. */}
       {capabilities.canManageDistricts ? (

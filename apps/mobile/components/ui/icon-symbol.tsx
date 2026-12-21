@@ -70,6 +70,7 @@ export type IconName =
   | "waveform"
   | "slider.horizontal.3"
   | "globe"
+  | "qrcode"
   | "ellipsis";
 
 const androidFallback: Record<IconName, React.ComponentProps<typeof MaterialIcons>["name"]> = {
@@ -135,6 +136,7 @@ const androidFallback: Record<IconName, React.ComponentProps<typeof MaterialIcon
   "slider.horizontal.3": "tune",
   ellipsis: "more-horiz",
   globe: "language",
+  qrcode: "qr-code-2",
 };
 
 type Props = {

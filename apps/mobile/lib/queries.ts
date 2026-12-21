@@ -41,6 +41,7 @@ import type {
   CustomerServiceAgentAnalysis,
   SavedAgentReport,
   WhatsAppSender,
+  WhatsAppConnectionState,
   ConversationSenderState,
   CustomerServiceEmployeeActivitiesResponse,
   ConversationAuditReport,
@@ -113,6 +114,7 @@ export const queryKeys = {
   agentAnalysisReports: (personId: string) => ["agent-analysis-reports", personId] as const,
   dailySummaries: ["daily-summaries"] as const,
   senders: ["whatsapp-senders"] as const,
+  whatsappConnection: ["whatsapp-connection"] as const,
   conversationSender: (id: string) => ["conversation-sender", id] as const,
   customerServiceEmployeeActivities: (
     personId: string,
@@ -2210,6 +2212,30 @@ export function useSenders(enabled = true) {
     queryFn: () => apiRequest<{ senders: WhatsAppSender[] }>("/senders"),
     enabled,
     staleTime: 30_000,
+  });
+}
+
+/** Owner-only live state for the WhatsApp numbers and their pairing QR codes. */
+export function useWhatsappConnectionState(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.whatsappConnection,
+    queryFn: () => apiRequest<WhatsAppConnectionState>("/whatsapp/state"),
+    enabled,
+    refetchInterval: enabled ? 3_000 : false,
+    staleTime: 1_000,
+  });
+}
+
+/** Starts a fresh OpenWA pairing session for the orders number or a linked sender. */
+export function useRefreshWhatsappQr() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (engineId: string | null) =>
+      apiRequest<{ ok: true }>(
+        `/whatsapp/refresh${engineId ? `?engine=${encodeURIComponent(engineId)}` : ""}`,
+        { method: "POST" },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.whatsappConnection }),
   });
 }
 

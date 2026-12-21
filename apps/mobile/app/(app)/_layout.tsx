@@ -80,6 +80,19 @@ export default function AppLayout() {
         }}
       />
       <Stack.Screen
+        name="connect/index"
+        options={{
+          headerShown: true,
+          title: "ربط واتساب",
+          headerTintColor: colors.brand,
+          headerTitleStyle: { color: colors.text },
+          headerStyle: { backgroundColor: colors.surface },
+          headerShadowVisible: false,
+          headerBackButtonDisplayMode: "minimal",
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      />
+      <Stack.Screen
         name="customer/[phone]/index"
         options={{
           headerShown: true,
