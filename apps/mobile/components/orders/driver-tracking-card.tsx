@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { Linking, Pressable, Text, View } from "react-native";
 
 import { PrimaryButton } from "@/components/primary-button";
+import { LiveGoogleMap, liveGoogleMapAvailable } from "@/components/orders/live-google-map";
 import { TripPathCanvas } from "@/components/orders/trip-path-canvas";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Card, Divider } from "@/components/ui/card";
@@ -154,6 +155,8 @@ function EtaPanel({ tracking }: { tracking: OrderTracking }) {
   const late = headline.late != null && headline.late > 0;
   const ink = late ? colors.onDangerSoft : colors.onBrandSoft;
   const live = (client?.source ?? next?.source) === "live_speed";
+  // "osrm" is the server's word for any real road route (Google included).
+  const road = (client?.source ?? next?.source) === "osrm";
   const specialistNext = next?.target === "specialist" ? next : null;
   return (
     <View
@@ -202,7 +205,9 @@ function EtaPanel({ tracking }: { tracking: OrderTracking }) {
           ? "تقدير تقريبي: موقع ركوب الأخصائية غير محفوظ، فلا يُحسب مشوار السائق إليها بدقة."
           : live
             ? "محسوب من سرعة السائق الفعلية في آخر دقائق."
-            : "تقدير بمتوسط سرعة السير في المدينة."}
+            : road
+              ? "محسوب من مسار الطريق في خرائط Google."
+              : "تقدير بمتوسط سرعة السير في المدينة."}
       </Text>
     </View>
   );
@@ -345,6 +350,10 @@ export function DriverTrackingCard({ orderId }: { orderId: string }) {
 
         {tracking.enabled ? (
           <>
+            {liveGoogleMapAvailable &&
+            (tracking.points.length || latest || tracking.places.client || tracking.places.specialist) ? (
+              <LiveGoogleMap points={tracking.points} places={tracking.places} latest={latest} live={live} />
+            ) : (
             <TripPathCanvas
               points={tracking.points}
               places={tracking.places}
@@ -358,6 +367,7 @@ export function DriverTrackingCard({ orderId }: { orderId: string }) {
                     : "لم تصل مواقع من جوال السائق بعد"
               }
             />
+            )}
             <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: spacing.md }}>
               <Legend color={colors.textSecondary} icon="car" label="الانطلاق" />
               <Legend color={colors.onBrandSoft} icon="sparkles" label="الأخصائية" />
