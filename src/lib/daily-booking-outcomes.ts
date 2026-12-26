@@ -15,7 +15,26 @@ export const BOOKING_REASON_LABELS = {
 export type BookingReason = keyof typeof BOOKING_REASON_LABELS;
 export type BookingFinding = BookingReason | "pending";
 
-type AnalyzedBookingChat = DailySummaryChat & { evidence?: string };
+export type BookingFollowUp = { waitingFor: string; nextAction: string };
+
+export type AnalyzedBookingChat = DailySummaryChat & { evidence?: string; followUp?: BookingFollowUp };
+
+export type BookingFindingDetail = {
+  kind: BookingFinding;
+  evidence: string;
+  followUp?: BookingFollowUp;
+};
+
+const FOLLOW_UP_BY_STAGE = {
+  collecting_details: {
+    waitingFor: "المحادثة في مرحلة استلام بيانات الحجز. البيانات الناقصة غير محددة.",
+    nextAction: "راجعي البيانات المرسلة واطلبي منها فقط ما يلزم لإكمال الحجز.",
+  },
+  awaiting_confirmation: {
+    waitingFor: "المحادثة في مرحلة انتظار تأكيد الحجز. جهة التأكيد غير محددة.",
+    nextAction: "راجعي آخر اتفاق وحددي هل التأكيد مطلوب من العميلة أم من الفريق، ثم تابعي مع الطرف المعني.",
+  },
+} as const;
 
 export type DailyBookingOutcomes = {
   teamFunnel?: true;
@@ -23,7 +42,7 @@ export type DailyBookingOutcomes = {
   booked: number;
   notBooked: number;
   pending: AnalyzedBookingChat[];
-  unknown: DailySummaryChat[];
+  unknown: AnalyzedBookingChat[];
   reasons: { label: string; chats: AnalyzedBookingChat[] }[];
 };
 
@@ -33,6 +52,7 @@ export type BookingContact = {
   firstInboundAt: number;
   outcome: "booked" | "no_reply" | "not_booked" | null;
   requestPending: boolean;
+  pendingStage?: keyof typeof FOLLOW_UP_BY_STAGE;
 };
 
 export type RekazBookingMatch = {
@@ -44,7 +64,7 @@ export function summarizeBookingOutcomes(
   contacts: ReadonlyMap<string, BookingContact>,
   bookings: ReadonlyMap<string, RekazBookingMatch[]>,
   cutoff: number,
-  findings: ReadonlyMap<string, { kind: BookingFinding; evidence: string }>,
+  findings: ReadonlyMap<string, BookingFindingDetail>,
 ): DailyBookingOutcomes {
   const report: DailyBookingOutcomes = {
     teamFunnel: true,
@@ -78,7 +98,15 @@ export function summarizeBookingOutcomes(
       matching.some((booking) => booking.state === "pending") ||
       (!contact.outcome && (contact.requestPending || finding?.kind === "pending"))
     ) {
-      report.pending.push(chat);
+      const rekazPending = matching.some((booking) => booking.state === "pending");
+      const followUp = finding?.followUp ?? (rekazPending ? {
+        waitingFor: "الحجز مسجّل في ركاز بحالة معلّقة. سبب التعليق غير ظاهر.",
+        nextAction: "افتحي الحجز في ركاز وتحققي من الخطوة المتبقية قبل تأكيد الموعد للعميلة.",
+      } : contact.pendingStage ? FOLLOW_UP_BY_STAGE[contact.pendingStage] : {
+        waitingFor: "طلب الحجز مفتوح. الخطوة المتبقية غير واضحة في المحادثة.",
+        nextAction: "راجعي آخر رسالة وطلب الحجز وحددي ما يلزم لإكماله قبل المتابعة مع العميلة.",
+      });
+      report.pending.push({ ...chat, followUp });
       continue;
     } else if (matching.some((booking) => booking.state === "cancelled")) {
       label = "حجز أُلغي أو أُزيل من ركاز";

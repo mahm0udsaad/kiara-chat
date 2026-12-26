@@ -1111,14 +1111,19 @@ export type ConversationSenderState = {
 /** A chat the daily summary points at; opens in the inbox. */
 export type DailySummaryChat = { conversationId: string; customerName: string | null };
 
+type DailyBookingChat = DailySummaryChat & {
+  evidence?: string;
+  followUp?: { waitingFor: string; nextAction: string };
+};
+
 export type DailyBookingOutcomes = {
   teamFunnel?: true;
   contacted: number;
   booked: number;
   notBooked: number;
-  pending: (DailySummaryChat & { evidence?: string })[];
-  unknown: DailySummaryChat[];
-  reasons: { label: string; chats: (DailySummaryChat & { evidence?: string })[] }[];
+  pending: DailyBookingChat[];
+  unknown: DailyBookingChat[];
+  reasons: { label: string; chats: DailyBookingChat[] }[];
 };
 
 /** The AI read of one day's chats (server: src/lib/daily-chat-summary.ts). */

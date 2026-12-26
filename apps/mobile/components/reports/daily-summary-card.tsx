@@ -93,7 +93,13 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
               {chats.map((chat) => (
                 <View key={chat.conversationId} style={{ gap: spacing.xs }}>
                   <ChatChips chats={[chat]} />
-                  {"evidence" in chat && typeof chat.evidence === "string" ? (
+                  {chat.followUp ? (
+                    <>
+                      <Text style={{ ...type.footnote, ...rtlText, color: colors.text }}>بانتظار: {chat.followUp.waitingFor}</Text>
+                      <Text style={{ ...type.footnote, ...rtlText, color: colors.text }}>خطوة الفريق: {chat.followUp.nextAction}</Text>
+                    </>
+                  ) : null}
+                  {chat.evidence ? (
                     <Text style={{ ...type.footnote, ...rtlText, color: colors.textSecondary }}>«{chat.evidence}»</Text>
                   ) : null}
                 </View>

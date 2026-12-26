@@ -123,7 +123,7 @@ export default function CustomerServiceTeamMetricScreen() {
     { label: "قيد المتابعة", chats: breakdown.pending },
     { label: "السبب غير واضح", chats: breakdown.unknown },
   ] : []).flatMap(({ label, chats }) => chats.map((chat) => [
-    chat.conversationId, { label, evidence: "evidence" in chat ? chat.evidence : undefined },
+    chat.conversationId, { label, evidence: chat.evidence, followUp: chat.followUp },
   ] as const)));
   const { colors } = useTheme();
 
@@ -263,6 +263,12 @@ export default function CustomerServiceTeamMetricScreen() {
                             {reason ? reason.label : "لا يوجد تحليل محفوظ لهذه المحادثة"}
                             {reason?.evidence ? ` · «${reason.evidence}»` : ""}
                           </Text>
+                        ) : null}
+                        {reason?.followUp ? (
+                          <View style={{ gap: spacing.xs }}>
+                            <Text style={{ ...type.footnote, ...rtlText, color: colors.text }}>بانتظار: {reason.followUp.waitingFor}</Text>
+                            <Text style={{ ...type.footnote, ...rtlText, color: colors.text }}>خطوة الفريق: {reason.followUp.nextAction}</Text>
+                          </View>
                         ) : null}
                         <View style={{ alignItems: "flex-end" }}>
                           <Badge label={presentation.label} tone={presentation.tone} icon={presentation.icon} />

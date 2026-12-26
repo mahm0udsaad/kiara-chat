@@ -139,7 +139,8 @@ test("daily summary matches inbound customers to Rekaz and keeps pending and uns
           topics: [{ title: "الحجوزات", summary: "", refs: [refFor("أريد حجز مساج")] }],
           bookingFindings: [
             { ref: refFor("السعر مرتفع لن أحجز"), kind: "price", evidence: "السعر مرتفع" },
-            { ref: refFor("كم سعر المساج؟"), kind: "price", evidence: "ما أقدر على السعر" },
+            { ref: refFor("كم سعر المساج؟"), kind: "pending", evidence: "ما أقدر على السعر", waitingFor: "انتظار الدفع", nextAction: "أرسلي رابط الدفع" },
+            { ref: refFor("أريد الموعد بعد الظهر"), kind: "pending", evidence: "أريد الموعد بعد الظهر", waitingFor: "العميلة تنتظر موعدًا بعد الظهر", nextAction: "تحققي من موعد متاح بعد الظهر وأرسليه للعميلة" },
           ],
         } };
       },
@@ -153,6 +154,12 @@ test("daily summary matches inbound customers to Rekaz and keeps pending and uns
   assert.equal(outcomes.booked, 2);
   assert.equal(outcomes.notBooked, 5);
   assert.deepEqual(ids(outcomes.pending), ["pending", "pending-rekaz"]);
+  assert.deepEqual(outcomes.pending[0].followUp, {
+    waitingFor: "العميلة تنتظر موعدًا بعد الظهر",
+    nextAction: "تحققي من موعد متاح بعد الظهر وأرسليه للعميلة",
+  });
+  assert.match(outcomes.pending[1].followUp.waitingFor, /ركاز/);
+  assert.match(outcomes.pending[1].followUp.nextAction, /تحققي/);
   assert.deepEqual(ids(outcomes.unknown), ["unknown"]);
   assert.deepEqual(outcomes.reasons.map(({ label, chats }) => [label, ids(chats)]), [
     ["السعر", ["price"]],

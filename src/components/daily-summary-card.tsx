@@ -109,7 +109,13 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
                   {chats.map((chat) => (
                     <li key={chat.conversationId}>
                       <ChatLink chat={chat} />
-                      {"evidence" in chat && typeof chat.evidence === "string" ? (
+                      {chat.followUp ? (
+                        <div className="mt-1 text-sm">
+                          <p><strong>بانتظار:</strong> {chat.followUp.waitingFor}</p>
+                          <p><strong>خطوة الفريق:</strong> {chat.followUp.nextAction}</p>
+                        </div>
+                      ) : null}
+                      {chat.evidence ? (
                         <p className="text-xs text-muted-foreground">«{chat.evidence}»</p>
                       ) : null}
                     </li>

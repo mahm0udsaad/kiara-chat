@@ -21,6 +21,7 @@ import {
   BOOKING_REASON_LABELS,
   type BookingContact,
   type BookingFinding,
+  type BookingFindingDetail,
   type DailyBookingOutcomes,
   type RekazBookingMatch,
   summarizeBookingOutcomes,
@@ -101,7 +102,7 @@ type ModelOutput = {
   attention: { ref: string; severity: "high" | "medium" | "low"; reason: string; suggestedAction: string }[];
   opportunities: { ref: string; note: string }[];
   teamNote: string;
-  bookingFindings: { ref: string; kind: BookingFinding; evidence: string }[];
+  bookingFindings: { ref: string; kind: BookingFinding; evidence: string; waitingFor?: string; nextAction?: string }[];
 };
 
 const SCHEMA: JSONSchema7 = {
@@ -203,11 +204,13 @@ const SCHEMA: JSONSchema7 = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["ref", "kind", "evidence"],
+        required: ["ref", "kind", "evidence", "waitingFor", "nextAction"],
         properties: {
           ref: { type: "string" },
           kind: { type: "string", enum: ["pending", ...Object.keys(BOOKING_REASON_LABELS)] },
           evidence: { type: "string", description: "اقتباس حرفي متصل من نص رسالة في المحادثة يثبت النتيجة." },
+          waitingFor: { type: "string", description: "للطلب المعلّق: اذكري الخطوة المحددة المطلوبة الآن ومَن عليه القيام بها، إن كانت واضحة. فارغ إن لم تُعرف." },
+          nextAction: { type: "string", description: "للطلب المعلّق: إجراء واحد محدد وعملي على الفريق القيام به. فارغ إن لم تدعمه المحادثة." },
         },
       },
     },
@@ -382,7 +385,10 @@ async function loadBookingMatches(
     const conversation = conversations.get(id)!;
     contact.outcome = sheetOutcome(conversation, stageSetAt.get(id));
     const stage = conversation.metadata?.booking_stage;
-    if (stage === "collecting_details" || stage === "awaiting_confirmation") contact.requestPending = true;
+    if (stage === "collecting_details" || stage === "awaiting_confirmation") {
+      contact.requestPending = true;
+      contact.pendingStage = stage;
+    }
   }
 
   type Reservation = {
@@ -616,7 +622,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     waitingNow,
     chatsRead: refs.size,
   };
-  const bookingOutcomes = (findings = new Map<string, { kind: BookingFinding; evidence: string }>()) =>
+  const bookingOutcomes = (findings = new Map<string, BookingFindingDetail>()) =>
     bookingData ? summarizeBookingOutcomes(bookingData.contacts, bookingData.bookings, cutoff, findings) : null;
   const baseBookingOutcomes = bookingOutcomes();
   const emptySummary = (aiUnavailable: boolean): DailyChatSummary => ({
@@ -648,6 +654,8 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
   }
 
   const bookingRefs = [...refs].filter(([, id]) => unbookedIds.has(id)).map(([ref]) => ref);
+  const pendingIds = new Set(baseBookingOutcomes?.pending.map((chat) => chat.conversationId));
+  const pendingRefs = [...refs].filter(([, id]) => pendingIds.has(id)).map(([ref]) => ref);
   const prompt = [
     "## الحقائق المحسوبة من النظام",
     `اليوم: ${day} (حتى ${timeFormat.format(new Date(coveredUntil))} بتوقيت الرياض)`,
@@ -662,6 +670,9 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     "",
     "## أسباب عدم الحجز",
     `حللي bookingFindings فقط لهذه الرموز التي تظهر ضمن لم يحجزن في تقرير عملاء اليوم: ${bookingRefs.join("، ") || "لا يوجد"}.`,
+    `حالات قيد المتابعة من النظام: ${pendingRefs.join("، ") || "لا يوجد"}. افحصي كل واحدة على حدة، خصوصًا آخر الرسائل.`,
+    "لكل طلب معلق بدليل في الرسائل، اكتبي في waitingFor ما الخطوة التي لم تتم بالضبط، وفي nextAction إجراء الفريق الآن. إذا كان الدور على العميلة، وضحي ماذا يتابع الفريق ومتى فقط إذا ورد وقت متفق عليه.",
+    "اذكري الخدمة أو الموعد أو طريقة الدفع إذا كانت مرتبطة بالخطوة ومذكورة. لا تفترضي نقص البيانات أو الدفع أو أن التوافر تحقق. إذا لم يتضح المطلوب اتركي waitingFor وnextAction فارغين.",
     "أعيدي pending فقط عندما تؤكد الرسائل أن طلب حجز محدد ما زال في انتظار خطوة واضحة، وليس لمجرد وجود استفسار أو صمت.",
     "اذكري السبب فقط إذا أوضحت الرسائل أنه عائق أمام الحجز. السؤال عن السعر أو الدفع وحده لا يكفي.",
     "لا تستنتجي أن العميلة لم ترد من مجرد غياب رسائل لاحقة. لا تصنفي متابعة حجز سابق إلا إذا كان واضحًا أنها لا تطلب حجزًا جديدًا.",
@@ -695,7 +706,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
   if (!object) return emptySummary(true);
 
   const base = emptySummary(false);
-  const findings = new Map<string, { kind: BookingFinding; evidence: string }>();
+  const findings = new Map<string, BookingFindingDetail>();
   for (const finding of object.bookingFindings ?? []) {
     const ref = finding.ref.trim().replace(/^#/, "");
     const id = refs.get(ref);
@@ -704,7 +715,12 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
       id && unbookedIds.has(id) && !findings.has(id) && evidence.length >= 4 &&
       (finding.kind === "pending" || Object.hasOwn(BOOKING_REASON_LABELS, finding.kind)) &&
       evidenceByRef.get(ref)?.some((body) => body.includes(evidence))
-    ) findings.set(id, { kind: finding.kind, evidence });
+    ) {
+      const waitingFor = finding.waitingFor?.trim().slice(0, 240);
+      const nextAction = finding.nextAction?.trim().slice(0, 240);
+      const followUp = waitingFor && nextAction ? { waitingFor, nextAction } : undefined;
+      findings.set(id, { kind: finding.kind, evidence, followUp });
+    }
   }
   const insightFor = new Map(
     (object.labelInsights ?? []).map((item) => [item.label.trim(), item.summary.trim()]),
