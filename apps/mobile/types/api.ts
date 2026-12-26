@@ -1112,12 +1112,13 @@ export type ConversationSenderState = {
 export type DailySummaryChat = { conversationId: string; customerName: string | null };
 
 export type DailyBookingOutcomes = {
+  teamFunnel?: true;
   contacted: number;
   booked: number;
   notBooked: number;
-  pending: DailySummaryChat[];
+  pending: (DailySummaryChat & { evidence?: string })[];
   unknown: DailySummaryChat[];
-  reasons: { label: string; chats: DailySummaryChat[] }[];
+  reasons: { label: string; chats: (DailySummaryChat & { evidence?: string })[] }[];
 };
 
 /** The AI read of one day's chats (server: src/lib/daily-chat-summary.ts). */

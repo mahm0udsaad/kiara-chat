@@ -66,13 +66,13 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
         {outcomes ? (
           <>
             <Text selectable style={{ ...type.bodyStrong, ...rtlText, ...numeric, color: colors.text }}>
-              {reportInteger.format(outcomes.notBooked)} لم يتم الحجز من أصل {reportInteger.format(outcomes.contacted)} تواصلن
+              {reportInteger.format(outcomes.notBooked)} لم يحجزن من أصل {reportInteger.format(outcomes.contacted)} تواصلن
             </Text>
             <Text style={{ ...type.footnote, ...rtlText, ...numeric, color: colors.textSecondary }}>
               {reportInteger.format(outcomes.booked)} حجزن · {reportInteger.format(outcomes.pending.length)} قيد المتابعة
             </Text>
             <Text style={{ ...type.caption, ...rtlText, color: colors.textSecondary }}>
-              مطابقة برقم الجوال مع حجوزات ركاز من أول رسالة واردة حتى نهاية الفترة الموضحة.
+              {outcomes.teamFunnel ? "نفس قائمة «لم يحجزن» في عملاء اليوم، وتشمل الحالات قيد المتابعة. تم التحقق من الحجوزات في ركاز." : "مطابقة برقم الجوال مع حجوزات ركاز خلال الفترة الموضحة."}
             </Text>
           </>
         ) : (
@@ -90,7 +90,14 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
               <Text style={{ ...type.callout, ...rtlText, ...numeric, color: colors.text }}>
                 {label} · {reportInteger.format(chats.length)}
               </Text>
-              <ChatChips chats={chats} />
+              {chats.map((chat) => (
+                <View key={chat.conversationId} style={{ gap: spacing.xs }}>
+                  <ChatChips chats={[chat]} />
+                  {"evidence" in chat && typeof chat.evidence === "string" ? (
+                    <Text style={{ ...type.footnote, ...rtlText, color: colors.textSecondary }}>«{chat.evidence}»</Text>
+                  ) : null}
+                </View>
+              ))}
             </Block>
           ))}
         </>

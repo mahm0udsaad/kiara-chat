@@ -8,7 +8,7 @@ import { IconSymbol, type IconName } from "@/components/ui/icon-symbol";
 import { hitSize, numeric, rtlText, spacing, type } from "@/constants/theme";
 import { durationLabel, relativeTimeLabel } from "@/lib/format";
 import { REPORT_LOCALE, reportInteger } from "@/lib/operations-report";
-import { useBootstrap, useCustomerServiceReport } from "@/lib/queries";
+import { useBootstrap, useCustomerServiceReport, useDailySummaries } from "@/lib/queries";
 import { useTheme } from "@/providers/theme-provider";
 import type { CustomerServiceEmployee, CustomerServiceLast24Conversation } from "@/types/api";
 
@@ -44,7 +44,7 @@ const METRICS: Record<TeamMetric, { title: string; description: string; icon: Ic
   "inbound-conversations": { title: "المحادثات الواردة", description: "المحادثات التي وصلتها رسالة واحدة على الأقل خلال آخر ٢٤ ساعة.", icon: "person.2", last24: true },
   booked: { title: "الحجوزات المؤكدة", description: "العميلات اللاتي راسلن خلال آخر ٢٤ ساعة ولهن حجز في ركاز برقمهن، أو سُجلت نتيجة محادثتهن «حجز».", icon: "checkmark.circle", last24: true },
   "not-booked": { title: "لم يتم الحجز", description: "المحادثات الواردة التي انتهت نتيجتها دون حجز خلال آخر ٢٤ ساعة.", icon: "exclamationmark.circle", last24: true },
-  "not-booked-total": { title: "لم يحجزن", description: "كل العميلات اللاتي راسلن خلال آخر ٢٤ ساعة دون حجز في ركاز أو نتيجة «حجز» في المحادثة، أياً كانت النتيجة المسجلة.", icon: "exclamationmark.circle", last24: true },
+  "not-booked-total": { title: "لم يحجزن", description: "المحادثات الواردة خلال آخر ٢٤ ساعة دون نتيجة حجز مسجلة، وتشمل الحالات قيد المتابعة.", icon: "exclamationmark.circle", last24: true },
   "no-reply": { title: "العميلات اللاتي لم يرددن", description: "المحادثات الواردة التي سُجلت نتيجتها أن العميلة لم ترد.", icon: "phone", last24: true },
   "awaiting-outcome": { title: "بانتظار النتيجة", description: "المحادثات الواردة التي لم تُسجل لها نتيجة نهائية بعد.", icon: "clock", last24: true },
   "active-now": { title: "النشطات الآن", description: "موظفات خدمة العملاء الظاهرات كنشطات وقت تحديث التقرير.", icon: "checkmark.circle" },
@@ -113,6 +113,18 @@ export default function CustomerServiceTeamMetricScreen() {
   const bootstrap = useBootstrap();
   const canViewReports = bootstrap.data?.capabilities.canViewReports === true;
   const report = useCustomerServiceReport(from, to, startTime, endTime, canViewReports);
+  const hasDailyBreakdown = canViewReports && metric === "not-booked-total" &&
+    wantsPeriod && Boolean(from) && from === to && startTime === "00:00" && endTime === "23:59";
+  const daily = useDailySummaries(hasDailyBreakdown);
+  const analysis = daily.data?.history?.find((item) => item.summary.day === from && item.summary.bookingOutcomes?.teamFunnel)?.summary;
+  const breakdown = hasDailyBreakdown ? analysis?.bookingOutcomes : null;
+  const reasons = new Map((breakdown ? [
+    ...breakdown.reasons,
+    { label: "قيد المتابعة", chats: breakdown.pending },
+    { label: "السبب غير واضح", chats: breakdown.unknown },
+  ] : []).flatMap(({ label, chats }) => chats.map((chat) => [
+    chat.conversationId, { label, evidence: "evidence" in chat ? chat.evidence : undefined },
+  ] as const)));
   const { colors } = useTheme();
 
   if (bootstrap.isSuccess && !canViewReports) return <Redirect href="/inbox" />;
@@ -220,6 +232,7 @@ export default function CustomerServiceTeamMetricScreen() {
           <Card padded={false} style={{ paddingHorizontal: spacing.lg }}>
             {conversations.map((conversation, index) => {
               const presentation = outcomePresentation(conversation.outcome);
+              const reason = reasons.get(conversation.conversationId);
               return (
                 <View key={conversation.conversationId}>
                   {index ? <Divider /> : null}
@@ -245,6 +258,12 @@ export default function CustomerServiceTeamMetricScreen() {
                           </View>
                           <IconSymbol name="chevron.left" size={18} color={colors.textTertiary} />
                         </View>
+                        {hasDailyBreakdown ? (
+                          <Text style={{ ...type.footnote, ...rtlText, color: colors.textSecondary }}>
+                            {reason ? reason.label : "لا يوجد تحليل محفوظ لهذه المحادثة"}
+                            {reason?.evidence ? ` · «${reason.evidence}»` : ""}
+                          </Text>
+                        ) : null}
                         <View style={{ alignItems: "flex-end" }}>
                           <Badge label={presentation.label} tone={presentation.tone} icon={presentation.icon} />
                         </View>

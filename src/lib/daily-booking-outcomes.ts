@@ -15,17 +15,21 @@ export const BOOKING_REASON_LABELS = {
 export type BookingReason = keyof typeof BOOKING_REASON_LABELS;
 export type BookingFinding = BookingReason | "pending";
 
+type AnalyzedBookingChat = DailySummaryChat & { evidence?: string };
+
 export type DailyBookingOutcomes = {
+  teamFunnel?: true;
   contacted: number;
   booked: number;
   notBooked: number;
-  pending: DailySummaryChat[];
+  pending: AnalyzedBookingChat[];
   unknown: DailySummaryChat[];
-  reasons: { label: string; chats: DailySummaryChat[] }[];
+  reasons: { label: string; chats: AnalyzedBookingChat[] }[];
 };
 
 export type BookingContact = {
   chat: DailySummaryChat;
+  phone: string;
   firstInboundAt: number;
   outcome: "booked" | "no_reply" | "not_booked" | null;
   requestPending: boolean;
@@ -40,9 +44,10 @@ export function summarizeBookingOutcomes(
   contacts: ReadonlyMap<string, BookingContact>,
   bookings: ReadonlyMap<string, RekazBookingMatch[]>,
   cutoff: number,
-  findings: ReadonlyMap<string, BookingFinding>,
+  findings: ReadonlyMap<string, { kind: BookingFinding; evidence: string }>,
 ): DailyBookingOutcomes {
   const report: DailyBookingOutcomes = {
+    teamFunnel: true,
     contacted: contacts.size,
     booked: 0,
     notBooked: 0,
@@ -50,39 +55,40 @@ export function summarizeBookingOutcomes(
     unknown: [],
     reasons: [],
   };
-  const groups = new Map<string, DailySummaryChat[]>();
+  const groups = new Map<string, AnalyzedBookingChat[]>();
 
-  for (const [phone, contact] of contacts) {
-    const matching = (bookings.get(phone) ?? []).filter(
-      (booking) => booking.bookedAt >= contact.firstInboundAt && booking.bookedAt <= cutoff,
-    );
-    if (matching.some((booking) => booking.state === "booked")) {
+  for (const contact of contacts.values()) {
+    if (contact.outcome === "booked") {
       report.booked += 1;
       continue;
     }
-
-    const finding = findings.get(contact.chat.conversationId);
-    if (
-      matching.some((booking) => booking.state === "pending") ||
-      (!contact.outcome && (contact.requestPending || finding === "pending"))
-    ) {
-      report.pending.push(contact.chat);
-      continue;
-    }
-
     report.notBooked += 1;
+
+    const matching = (bookings.get(contact.phone) ?? []).filter(
+      (booking) => booking.bookedAt >= contact.firstInboundAt && booking.bookedAt <= cutoff,
+    );
+    const finding = findings.get(contact.chat.conversationId);
+    const chat = { ...contact.chat, ...(finding ? { evidence: finding.evidence } : {}) };
     let label: string | undefined;
-    if (matching.some((booking) => booking.state === "cancelled")) {
-      label = "حجز أُلغي أو أُزيل من ركاز";
+    if (matching.some((booking) => booking.state === "booked")) {
+      label = "يوجد حجز مطابق في ركاز ويحتاج تحديث نتيجة المحادثة";
     } else if (contact.outcome === "no_reply") {
       label = BOOKING_REASON_LABELS.no_reply;
-    } else if (contact.outcome !== "booked" && finding && finding !== "pending") {
-      label = BOOKING_REASON_LABELS[finding];
+    } else if (
+      matching.some((booking) => booking.state === "pending") ||
+      (!contact.outcome && (contact.requestPending || finding?.kind === "pending"))
+    ) {
+      report.pending.push(chat);
+      continue;
+    } else if (matching.some((booking) => booking.state === "cancelled")) {
+      label = "حجز أُلغي أو أُزيل من ركاز";
+    } else if (finding && finding.kind !== "pending") {
+      label = BOOKING_REASON_LABELS[finding.kind];
     }
 
     if (label) {
       const chats = groups.get(label) ?? [];
-      chats.push(contact.chat);
+      chats.push(chat);
       groups.set(label, chats);
     } else {
       report.unknown.push(contact.chat);

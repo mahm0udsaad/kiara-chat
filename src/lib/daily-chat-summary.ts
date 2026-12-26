@@ -14,6 +14,7 @@ import { generateObject, jsonSchema } from "ai";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import { googleAI, isBotConfigured } from "@/lib/bot/knowledge";
+import { sheetConflicts, sheetOutcome } from "@/lib/contact-report-outcome";
 import { bookingRequestOf, isGroupConversation } from "@/lib/conversation-meta";
 import { type AnalysisMessage, type Speaker, speakerOf } from "@/lib/customer-service-analysis-facts";
 import {
@@ -329,8 +330,7 @@ async function loadBookingMatches(
     }
   }
 
-  const contacts = new Map<string, BookingContact & { lastInboundAt: number; outcomeAt: number }>();
-  const contactByChat = new Map<string, { key: string; firstInboundAt: number }>();
+  const contacts = new Map<string, BookingContact>();
   const phoneVariants = new Set<string>();
   for (const [id, messages] of byConversation) {
     const conversation = conversations.get(id)!;
@@ -341,27 +341,14 @@ async function loadBookingMatches(
     const incoming = messages.filter((row) => speaker(row) === "customer");
     if (!incoming.length) continue;
 
-    const key = phone || `chat:${id}`;
-    const first = Date.parse(incoming[0].created_at);
-    const last = Date.parse(incoming[incoming.length - 1].created_at);
-    const previous = contacts.get(key);
-    const outcomeAt = Date.parse(String(conversation.metadata?.contact_outcome_at ?? ""));
-    const recorded = conversation.metadata?.contact_outcome;
-    const hasOutcome = outcomeAt >= first && outcomeAt <= cutoff &&
-      (recorded === "booked" || recorded === "no_reply" || recorded === "not_booked");
-    const latestOutcome = hasOutcome && outcomeAt >= (previous?.outcomeAt ?? -Infinity);
-    const request = bookingRequestOf(conversation);
-    const requestAt = Date.parse(request?.at ?? "");
-    contactByChat.set(id, { key, firstInboundAt: first });
-    contacts.set(key, {
-      chat: previous && previous.lastInboundAt > last
-        ? previous.chat
-        : { conversationId: id, customerName: conversation.customer_name },
-      firstInboundAt: Math.min(previous?.firstInboundAt ?? first, first),
-      lastInboundAt: Math.max(previous?.lastInboundAt ?? last, last),
-      outcome: latestOutcome ? recorded : previous?.outcome ?? null,
-      outcomeAt: latestOutcome ? outcomeAt : previous?.outcomeAt ?? -Infinity,
-      requestPending: Boolean(previous?.requestPending || (requestAt >= first && requestAt <= cutoff)),
+    const firstInboundAt = Date.parse(incoming[0].created_at);
+    const requestAt = Date.parse(bookingRequestOf(conversation)?.at ?? "");
+    contacts.set(id, {
+      chat: { conversationId: id, customerName: conversation.customer_name },
+      phone,
+      firstInboundAt,
+      outcome: sheetOutcome(conversation),
+      requestPending: requestAt >= firstInboundAt && requestAt <= cutoff,
     });
     if (!phone) continue;
     const canonical = canonicalPhone(rawPhone);
@@ -371,8 +358,9 @@ async function loadBookingMatches(
   }
 
   type StageChange = { aggregate_id: string; occurred_at: string; payload: { to?: string } | null };
-  const latestStage = new Map<string, StageChange>();
-  for (const batch of chunks([...contactByChat.keys()], ID_BATCH)) {
+  const stageSetAt = new Map<string, number>();
+  const conflicts = [...contacts.keys()].filter((id) => sheetConflicts(conversations.get(id)!));
+  for (const batch of chunks(conflicts, ID_BATCH)) {
     const events = await pagedRows<StageChange>((from, to) =>
       admin.from("operation_events")
         .select("aggregate_id, occurred_at, payload")
@@ -380,27 +368,21 @@ async function loadBookingMatches(
         .eq("aggregate_type", "conversation")
         .eq("event_type", "conversation.stage_changed")
         .in("aggregate_id", batch)
-        .gte("occurred_at", rangeStart)
-        .lte("occurred_at", new Date(cutoff).toISOString())
         .order("occurred_at", { ascending: true })
         .order("id", { ascending: true })
         .range(from, to),
     );
     for (const event of events) {
-      const chat = contactByChat.get(event.aggregate_id);
-      if (!chat || Date.parse(event.occurred_at) < chat.firstInboundAt) continue;
-      const previous = latestStage.get(chat.key);
-      if (!previous || Date.parse(event.occurred_at) >= Date.parse(previous.occurred_at)) latestStage.set(chat.key, event);
+      if (event.payload?.to === conversations.get(event.aggregate_id)?.metadata?.booking_stage) {
+        stageSetAt.set(event.aggregate_id, Date.parse(event.occurred_at));
+      }
     }
   }
-  for (const [key, event] of latestStage) {
-    const stage = event.payload?.to;
-    if (stage !== "collecting_details" && stage !== "awaiting_confirmation") continue;
-    const contact = contacts.get(key)!;
-    if (Date.parse(event.occurred_at) > contact.outcomeAt) {
-      contact.requestPending = true;
-      contact.outcome = null;
-    }
+  for (const [id, contact] of contacts) {
+    const conversation = conversations.get(id)!;
+    contact.outcome = sheetOutcome(conversation, stageSetAt.get(id));
+    const stage = conversation.metadata?.booking_stage;
+    if (stage === "collecting_details" || stage === "awaiting_confirmation") contact.requestPending = true;
   }
 
   type Reservation = {
@@ -426,8 +408,7 @@ async function loadBookingMatches(
     for (const row of rows) {
       const phone = normalizePhone(row.customer_phone);
       const bookedAt = Date.parse(row.booked_at || row.first_seen_at);
-      const contact = contacts.get(phone);
-      if (!contact || !Number.isFinite(bookedAt) || bookedAt < contact.firstInboundAt || bookedAt > cutoff) continue;
+      if (!Number.isFinite(bookedAt) || bookedAt > cutoff) continue;
       const status = (row.booking_status || row.status).toLowerCase();
       const state = status === "cancelled" || row.removed_at
         ? "cancelled"
@@ -562,8 +543,13 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
   const tallies = [...labelTally.values()].sort((a, b) => b.ids.length - a.ids.length);
   const unlabelledCount = conversationIds.filter((id) => !(labelsOf.get(id)?.length)).length;
 
-  // Read first: chats waiting on a person, then labelled ones, then the busiest.
+  const bookingData = await bookingDataPromise;
+  const unbookedIds = new Set(bookingData && [...bookingData.contacts.values()]
+    .filter((contact) => contact.outcome !== "booked").map((contact) => contact.chat.conversationId));
+  // Read the chats needing booking analysis first, then keep the original priority.
   const ranked = [...conversationIds].sort((a, b) => {
+    const needsBookingAnalysis = Number(unbookedIds.has(b)) - Number(unbookedIds.has(a));
+    if (needsBookingAnalysis) return needsBookingAnalysis;
     const waiting = Number(waitingIds.has(b)) - Number(waitingIds.has(a));
     if (waiting) return waiting;
     const labelled = Number(Boolean(labelsOf.get(b)?.length)) - Number(Boolean(labelsOf.get(a)?.length));
@@ -630,8 +616,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     waitingNow,
     chatsRead: refs.size,
   };
-  const bookingData = await bookingDataPromise;
-  const bookingOutcomes = (findings = new Map<string, BookingFinding>()) =>
+  const bookingOutcomes = (findings = new Map<string, { kind: BookingFinding; evidence: string }>()) =>
     bookingData ? summarizeBookingOutcomes(bookingData.contacts, bookingData.bookings, cutoff, findings) : null;
   const baseBookingOutcomes = bookingOutcomes();
   const emptySummary = (aiUnavailable: boolean): DailyChatSummary => ({
@@ -662,7 +647,6 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     return { ...emptySummary(false), headline: "لا توجد محادثات في هذا اليوم بعد." };
   }
 
-  const unbookedIds = new Set(baseBookingOutcomes?.unknown.map((chat) => chat.conversationId));
   const bookingRefs = [...refs].filter(([, id]) => unbookedIds.has(id)).map(([ref]) => ref);
   const prompt = [
     "## الحقائق المحسوبة من النظام",
@@ -677,7 +661,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
       : ["- لا توجد"]),
     "",
     "## أسباب عدم الحجز",
-    `حللي bookingFindings فقط لهذه الرموز التي لم يظهر لها حجز مطابق في ركاز: ${bookingRefs.join("، ") || "لا يوجد"}.`,
+    `حللي bookingFindings فقط لهذه الرموز التي تظهر ضمن لم يحجزن في تقرير عملاء اليوم: ${bookingRefs.join("، ") || "لا يوجد"}.`,
     "أعيدي pending فقط عندما تؤكد الرسائل أن طلب حجز محدد ما زال في انتظار خطوة واضحة، وليس لمجرد وجود استفسار أو صمت.",
     "اذكري السبب فقط إذا أوضحت الرسائل أنه عائق أمام الحجز. السؤال عن السعر أو الدفع وحده لا يكفي.",
     "لا تستنتجي أن العميلة لم ترد من مجرد غياب رسائل لاحقة. لا تصنفي متابعة حجز سابق إلا إذا كان واضحًا أنها لا تطلب حجزًا جديدًا.",
@@ -711,7 +695,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
   if (!object) return emptySummary(true);
 
   const base = emptySummary(false);
-  const findings = new Map<string, BookingFinding>();
+  const findings = new Map<string, { kind: BookingFinding; evidence: string }>();
   for (const finding of object.bookingFindings ?? []) {
     const ref = finding.ref.trim().replace(/^#/, "");
     const id = refs.get(ref);
@@ -720,7 +704,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
       id && unbookedIds.has(id) && !findings.has(id) && evidence.length >= 4 &&
       (finding.kind === "pending" || Object.hasOwn(BOOKING_REASON_LABELS, finding.kind)) &&
       evidenceByRef.get(ref)?.some((body) => body.includes(evidence))
-    ) findings.set(id, finding.kind);
+    ) findings.set(id, { kind: finding.kind, evidence });
   }
   const insightFor = new Map(
     (object.labelInsights ?? []).map((item) => [item.label.trim(), item.summary.trim()]),

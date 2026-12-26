@@ -89,13 +89,13 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
       {outcomes ? (
         <>
           <p className="text-base font-semibold tabular-nums">
-            {outcomes.notBooked.toLocaleString("ar")} لم يتم الحجز من أصل {outcomes.contacted.toLocaleString("ar")} تواصلن
+            {outcomes.notBooked.toLocaleString("ar")} لم يحجزن من أصل {outcomes.contacted.toLocaleString("ar")} تواصلن
           </p>
           <p className="mt-1 text-sm text-muted-foreground tabular-nums">
             {outcomes.booked.toLocaleString("ar")} حجزن · {outcomes.pending.length.toLocaleString("ar")} قيد المتابعة
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            مطابقة برقم الجوال مع حجوزات ركاز من أول رسالة واردة حتى نهاية الفترة الموضحة.
+            {outcomes.teamFunnel ? "نفس قائمة «لم يحجزن» في عملاء اليوم، وتشمل الحالات قيد المتابعة. تم التحقق من الحجوزات في ركاز." : "مطابقة برقم الجوال مع حجوزات ركاز خلال الفترة الموضحة."}
           </p>
           <ul className="mt-2 space-y-2">
             {[
@@ -105,7 +105,16 @@ function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }
             ].filter(({ chats }) => chats.length > 0).map(({ label, chats }) => (
               <li key={label} className="rounded-xl border p-2.5">
                 <p className="text-sm font-medium tabular-nums">{label} · {chats.length.toLocaleString("ar")}</p>
-                <ChatLinks chats={chats} />
+                <ul className="mt-1 space-y-1.5">
+                  {chats.map((chat) => (
+                    <li key={chat.conversationId}>
+                      <ChatLink chat={chat} />
+                      {"evidence" in chat && typeof chat.evidence === "string" ? (
+                        <p className="text-xs text-muted-foreground">«{chat.evidence}»</p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

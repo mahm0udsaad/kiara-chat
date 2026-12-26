@@ -21,6 +21,7 @@ const bookingOutcomes = load("src/lib/daily-booking-outcomes.ts");
 const dependencies = {
   ai: { generateObject: () => { throw new Error("no model in tests"); }, jsonSchema: (s) => s },
   "@/lib/bot/knowledge": { googleAI: () => null, isBotConfigured: () => false },
+  "@/lib/contact-report-outcome": load("src/lib/contact-report-outcome.ts"),
   "@/lib/conversation-meta": load("src/lib/conversation-meta.ts"),
   "@/lib/customer-service-analysis-facts": facts,
   "@/lib/daily-booking-outcomes": bookingOutcomes,
@@ -96,7 +97,8 @@ test("daily summary matches inbound customers to Rekaz and keeps pending and uns
   const messages = threads.map(([id, , content], index) =>
     msg(id === "outbound-only" ? "agent" : "customer", at(`0${index + 1}:00`), { conversation_id: id, content }),
   );
-  const conversations = threads.map(([id, customer_phone]) => ({ id, customer_phone, metadata: null }));
+  const conversations = threads.map(([id, customer_phone]) => ({ id, customer_phone, metadata: id.startsWith("booked")
+    ? { booking_stage: "completed" } : id === "pending" ? { booking_stage: "awaiting_confirmation" } : null }));
   const reservations = [
     [phone(1), at("10:00"), "Confirmed"],
     [phone(2), at("02:00"), "Confirmed"],
@@ -147,9 +149,9 @@ test("daily summary matches inbound customers to Rekaz and keeps pending and uns
   const report = await configured.summarizeDailyChats(day);
   const outcomes = report.bookingOutcomes;
   const ids = (chats) => chats.map((chat) => chat.conversationId);
-  assert.equal(outcomes.contacted, 6);
-  assert.equal(outcomes.booked, 1);
-  assert.equal(outcomes.notBooked, 3);
+  assert.equal(outcomes.contacted, 7);
+  assert.equal(outcomes.booked, 2);
+  assert.equal(outcomes.notBooked, 5);
   assert.deepEqual(ids(outcomes.pending), ["pending", "pending-rekaz"]);
   assert.deepEqual(ids(outcomes.unknown), ["unknown"]);
   assert.deepEqual(outcomes.reasons.map(({ label, chats }) => [label, ids(chats)]), [

@@ -182,7 +182,7 @@ export function CustomerServiceTeam({ report }: { report: CustomerServiceReport 
       {outcomes ? (
         <ReportGroup
           title={usesPeriod ? (isToday ? "عملاء اليوم" : "عملاء الفترة") : "نتائج آخر ٢٤ ساعة"}
-          description="الحجز من ركاز برقم العميلة أو من نتيجة المحادثة."
+          description="حسب نتيجة التواصل ومرحلة الحجز المسجّلتين في المحادثة."
         >
           <FigureStrip
             figures={[

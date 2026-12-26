@@ -3,15 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 
-// Load the report module's private outcome helpers with its imports stubbed.
-const code = ts.transpileModule(readFileSync(new URL("../src/lib/customer-service-report.ts", import.meta.url), "utf8"), {
+const code = ts.transpileModule(readFileSync(new URL("../src/lib/contact-report-outcome.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText + "\nexports.__sheetOutcome = sheetOutcome; exports.__sheetConflicts = sheetConflicts;";
+}).outputText;
 const loaded = { exports: {} };
-// The report builds its formatters at load, so the time zone must be real.
-const stub = new Proxy({}, { get: (_, key) => (key === "OPERATIONS_TIME_ZONE" ? "Asia/Riyadh" : () => ({})) });
-new Function("require", "module", "exports", code)(() => stub, loaded, loaded.exports);
-const { __sheetOutcome: sheetOutcome, __sheetConflicts: sheetConflicts } = loaded.exports;
+new Function("module", "exports", code)(loaded, loaded.exports);
+const { sheetOutcome, sheetConflicts } = loaded.exports;
 
 const chat = (metadata) => ({ id: "c1", customer_phone: "+966530341010", metadata });
 
@@ -62,7 +59,13 @@ test("the stage's own event time counts when there is no visit", () => {
 });
 
 test("a Rekaz answer is reused only when it settles new or returning", () => {
-  const final = loaded.exports.firstBookingAnswerIsFinal;
+  const reportCode = ts.transpileModule(readFileSync(new URL("../src/lib/customer-service-report.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const report = { exports: {} };
+  const stub = new Proxy({}, { get: (_, key) => key === "OPERATIONS_TIME_ZONE" ? "Asia/Riyadh" : () => ({}) });
+  new Function("require", "module", "exports", reportCode)(() => stub, report, report.exports);
+  const final = report.exports.firstBookingAnswerIsFinal;
   const firstMessage = Date.parse("2026-10-20T10:00:00Z");
   // A found first booking never moves.
   assert.equal(final({ firstMs: Date.parse("2026-01-01"), checkedAt: 0 }, firstMessage), true);
