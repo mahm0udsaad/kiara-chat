@@ -12,7 +12,7 @@ import { relativeTimeLabel } from "@/lib/format";
 import { REPORT_LOCALE, reportInteger } from "@/lib/operations-report";
 import { useDailySummaries, useGenerateDailySummary } from "@/lib/queries";
 import { useTheme } from "@/providers/theme-provider";
-import type { DailySummaryChat, SavedDailySummary } from "@/types/api";
+import type { DailyBookingOutcomes, DailySummaryChat, SavedDailySummary } from "@/types/api";
 
 const timeLabel = new Intl.DateTimeFormat(REPORT_LOCALE, { timeZone: "Asia/Riyadh", hour: "numeric", minute: "2-digit" });
 const dayLabel = new Intl.DateTimeFormat(REPORT_LOCALE, { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long" });
@@ -55,6 +55,49 @@ function ChatChips({ chats, max = 5 }: { chats: DailySummaryChat[]; max?: number
 
 function Block({ children }: { children: React.ReactNode }) {
   return <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.xs }}>{children}</View>;
+}
+
+function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }) {
+  const { colors } = useTheme();
+  return (
+    <>
+      <Block>
+        <Text style={{ ...type.subheadStrong, ...rtlText, color: colors.text }}>نتائج الحجز</Text>
+        {outcomes ? (
+          <>
+            <Text selectable style={{ ...type.bodyStrong, ...rtlText, ...numeric, color: colors.text }}>
+              {reportInteger.format(outcomes.notBooked)} لم يتم الحجز من أصل {reportInteger.format(outcomes.contacted)} تواصلن
+            </Text>
+            <Text style={{ ...type.footnote, ...rtlText, ...numeric, color: colors.textSecondary }}>
+              {reportInteger.format(outcomes.booked)} حجزن · {reportInteger.format(outcomes.pending.length)} قيد المتابعة
+            </Text>
+            <Text style={{ ...type.caption, ...rtlText, color: colors.textSecondary }}>
+              مطابقة برقم الجوال مع حجوزات ركاز من أول رسالة واردة حتى نهاية الفترة الموضحة.
+            </Text>
+          </>
+        ) : (
+          <Text style={{ ...type.footnote, ...rtlText, color: colors.warning }}>تعذّرت مطابقة الحجوزات مع ركاز.</Text>
+        )}
+      </Block>
+      {outcomes ? (
+        <>
+          {[
+            ...outcomes.reasons,
+            { label: "السبب غير واضح", chats: outcomes.unknown },
+            { label: "قيد المتابعة", chats: outcomes.pending },
+          ].filter(({ chats }) => chats.length > 0).map(({ label, chats }) => (
+            <Block key={label}>
+              <Text style={{ ...type.callout, ...rtlText, ...numeric, color: colors.text }}>
+                {label} · {reportInteger.format(chats.length)}
+              </Text>
+              <ChatChips chats={chats} />
+            </Block>
+          ))}
+        </>
+      ) : null}
+      <RowDivider />
+    </>
+  );
 }
 
 /**
@@ -125,6 +168,7 @@ export function DailySummaryCard() {
 
       {summary ? (
         <>
+          {summary.bookingOutcomes !== undefined ? <BookingOutcomes outcomes={summary.bookingOutcomes} /> : null}
           {summary.aiUnavailable ? (
             <Block>
               <Text style={text(type.footnote, colors.warning)}>

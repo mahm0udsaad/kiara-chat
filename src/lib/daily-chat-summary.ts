@@ -14,9 +14,18 @@ import { generateObject, jsonSchema } from "ai";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import { googleAI, isBotConfigured } from "@/lib/bot/knowledge";
-import { isGroupConversation } from "@/lib/conversation-meta";
+import { bookingRequestOf, isGroupConversation } from "@/lib/conversation-meta";
 import { type AnalysisMessage, type Speaker, speakerOf } from "@/lib/customer-service-analysis-facts";
+import {
+  BOOKING_REASON_LABELS,
+  type BookingContact,
+  type BookingFinding,
+  type DailyBookingOutcomes,
+  type RekazBookingMatch,
+  summarizeBookingOutcomes,
+} from "@/lib/daily-booking-outcomes";
 import { OPERATIONS_TIME_ZONE } from "@/lib/operations-report";
+import { canonicalPhone, normalizePhone } from "@/lib/phone";
 import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 import { KIARA_RESTAURANT_ID } from "@/lib/tenant";
 import type { LabelColor } from "@/lib/types";
@@ -40,6 +49,8 @@ export type DailySummaryChat = { conversationId: string; customerName: string | 
 export type DailyChatSummary = {
   /** The Riyadh calendar day summarised, YYYY-MM-DD. */
   day: string;
+  /** Absent from older runs; null when Rekaz matching could not run. */
+  bookingOutcomes?: DailyBookingOutcomes | null;
   /** Messages up to this moment were read. */
   coveredUntil: string;
   headline: string;
@@ -89,6 +100,7 @@ type ModelOutput = {
   attention: { ref: string; severity: "high" | "medium" | "low"; reason: string; suggestedAction: string }[];
   opportunities: { ref: string; note: string }[];
   teamNote: string;
+  bookingFindings: { ref: string; kind: BookingFinding; evidence: string }[];
 };
 
 const SCHEMA: JSONSchema7 = {
@@ -104,6 +116,7 @@ const SCHEMA: JSONSchema7 = {
     "attention",
     "opportunities",
     "teamNote",
+    "bookingFindings",
   ],
   properties: {
     headline: { type: "string", description: "جملة واحدة تلخص اليوم للمالكة." },
@@ -182,6 +195,20 @@ const SCHEMA: JSONSchema7 = {
     teamNote: {
       type: "string",
       description: "جملة أو جملتان عن تعامل الفريق اليوم: سرعة الرد، والمحادثات التي بقيت بلا رد.",
+    },
+    bookingFindings: {
+      type: "array",
+      description: "نتائج متابعة الحجز للمحادثات المحددة فقط. نتيجة واحدة لكل رمز، أو اتركيه إن لم يوجد دليل واضح.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ref", "kind", "evidence"],
+        properties: {
+          ref: { type: "string" },
+          kind: { type: "string", enum: ["pending", ...Object.keys(BOOKING_REASON_LABELS)] },
+          evidence: { type: "string", description: "اقتباس حرفي متصل من نص رسالة في المحادثة يثبت النتيجة." },
+        },
+      },
     },
   },
 };
@@ -282,6 +309,137 @@ type ConversationRow = {
 type LabelRow = { id: string; name: string; color: LabelColor };
 type AssignmentRow = { conversation_id: string; label_id: string; assigned_at: string | null };
 
+async function loadBookingMatches(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  conversations: ReadonlyMap<string, ConversationRow>,
+  byConversation: ReadonlyMap<string, AnalysisMessage[]>,
+  rangeStart: string,
+  cutoff: number,
+) {
+  const roster = await Promise.all(
+    (["specialists", "drivers"] as const).map((table) =>
+      admin.from(table).select("phone").eq("restaurant_id", KIARA_RESTAURANT_ID),
+    ),
+  );
+  const staff = new Set<string>();
+  for (const { data, error } of roster) {
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) {
+      if (row.phone) staff.add(normalizePhone(row.phone));
+    }
+  }
+
+  const contacts = new Map<string, BookingContact & { lastInboundAt: number; outcomeAt: number }>();
+  const contactByChat = new Map<string, { key: string; firstInboundAt: number }>();
+  const phoneVariants = new Set<string>();
+  for (const [id, messages] of byConversation) {
+    const conversation = conversations.get(id)!;
+    if (EXCLUDED_CONVERSATION_NAMES.has(conversation.customer_name?.trim() ?? "")) continue;
+    const rawPhone = conversation.customer_phone ?? "";
+    const phone = normalizePhone(rawPhone);
+    if (phone && staff.has(phone)) continue;
+    const incoming = messages.filter((row) => speaker(row) === "customer");
+    if (!incoming.length) continue;
+
+    const key = phone || `chat:${id}`;
+    const first = Date.parse(incoming[0].created_at);
+    const last = Date.parse(incoming[incoming.length - 1].created_at);
+    const previous = contacts.get(key);
+    const outcomeAt = Date.parse(String(conversation.metadata?.contact_outcome_at ?? ""));
+    const recorded = conversation.metadata?.contact_outcome;
+    const hasOutcome = outcomeAt >= first && outcomeAt <= cutoff &&
+      (recorded === "booked" || recorded === "no_reply" || recorded === "not_booked");
+    const latestOutcome = hasOutcome && outcomeAt >= (previous?.outcomeAt ?? -Infinity);
+    const request = bookingRequestOf(conversation);
+    const requestAt = Date.parse(request?.at ?? "");
+    contactByChat.set(id, { key, firstInboundAt: first });
+    contacts.set(key, {
+      chat: previous && previous.lastInboundAt > last
+        ? previous.chat
+        : { conversationId: id, customerName: conversation.customer_name },
+      firstInboundAt: Math.min(previous?.firstInboundAt ?? first, first),
+      lastInboundAt: Math.max(previous?.lastInboundAt ?? last, last),
+      outcome: latestOutcome ? recorded : previous?.outcome ?? null,
+      outcomeAt: latestOutcome ? outcomeAt : previous?.outcomeAt ?? -Infinity,
+      requestPending: Boolean(previous?.requestPending || (requestAt >= first && requestAt <= cutoff)),
+    });
+    if (!phone) continue;
+    const canonical = canonicalPhone(rawPhone);
+    for (const variant of [rawPhone, canonical, canonical?.slice(1), phone, `0${phone}`]) {
+      if (variant) phoneVariants.add(variant);
+    }
+  }
+
+  type StageChange = { aggregate_id: string; occurred_at: string; payload: { to?: string } | null };
+  const latestStage = new Map<string, StageChange>();
+  for (const batch of chunks([...contactByChat.keys()], ID_BATCH)) {
+    const events = await pagedRows<StageChange>((from, to) =>
+      admin.from("operation_events")
+        .select("aggregate_id, occurred_at, payload")
+        .eq("restaurant_id", KIARA_RESTAURANT_ID)
+        .eq("aggregate_type", "conversation")
+        .eq("event_type", "conversation.stage_changed")
+        .in("aggregate_id", batch)
+        .gte("occurred_at", rangeStart)
+        .lte("occurred_at", new Date(cutoff).toISOString())
+        .order("occurred_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    for (const event of events) {
+      const chat = contactByChat.get(event.aggregate_id);
+      if (!chat || Date.parse(event.occurred_at) < chat.firstInboundAt) continue;
+      const previous = latestStage.get(chat.key);
+      if (!previous || Date.parse(event.occurred_at) >= Date.parse(previous.occurred_at)) latestStage.set(chat.key, event);
+    }
+  }
+  for (const [key, event] of latestStage) {
+    const stage = event.payload?.to;
+    if (stage !== "collecting_details" && stage !== "awaiting_confirmation") continue;
+    const contact = contacts.get(key)!;
+    if (Date.parse(event.occurred_at) > contact.outcomeAt) {
+      contact.requestPending = true;
+      contact.outcome = null;
+    }
+  }
+
+  type Reservation = {
+    customer_phone: string;
+    first_seen_at: string;
+    removed_at: string | null;
+    status: string;
+    booked_at: string | null;
+    booking_status: string | null;
+  };
+  const bookings = new Map<string, RekazBookingMatch[]>();
+  for (const batch of chunks([...phoneVariants], ID_BATCH)) {
+    const rows = await pagedRows<Reservation>((from, to) =>
+      admin.from("rekaz_reservations")
+        .select("customer_phone, first_seen_at, removed_at, status, booked_at:payload->>bookedAt, booking_status:payload->>status")
+        .eq("restaurant_id", KIARA_RESTAURANT_ID)
+        .in("customer_phone", batch)
+        .gte("first_seen_at", rangeStart)
+        .order("first_seen_at", { ascending: true })
+        .order("source_id", { ascending: true })
+        .range(from, to),
+    );
+    for (const row of rows) {
+      const phone = normalizePhone(row.customer_phone);
+      const bookedAt = Date.parse(row.booked_at || row.first_seen_at);
+      const contact = contacts.get(phone);
+      if (!contact || !Number.isFinite(bookedAt) || bookedAt < contact.firstInboundAt || bookedAt > cutoff) continue;
+      const status = (row.booking_status || row.status).toLowerCase();
+      const state = status === "cancelled" || row.removed_at
+        ? "cancelled"
+        : status === "pending" ? "pending" : "booked";
+      const matches = bookings.get(phone) ?? [];
+      matches.push({ bookedAt, state });
+      bookings.set(phone, matches);
+    }
+  }
+  return { contacts, bookings };
+}
+
 export async function summarizeDailyChats(rawDay?: string | null): Promise<DailyChatSummary | null> {
   if (!isBotConfigured()) return null;
   const day = validateSummaryDay(rawDay);
@@ -299,7 +457,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
       )
       .eq("conversations.restaurant_id", KIARA_RESTAURANT_ID)
       .gte("created_at", rangeStart)
-      .lte("created_at", dayEnd)
+      .lte("created_at", coveredUntil)
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
       .range(from, to),
@@ -351,6 +509,11 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     bucket.push(row);
     byConversation.set(row.conversation_id, bucket);
   }
+  const cutoff = Date.parse(coveredUntil);
+  const bookingDataPromise = loadBookingMatches(admin, conversations, byConversation, rangeStart, cutoff).catch((error) => {
+    console.error("[daily-summary] booking matching failed", error instanceof Error ? error.message : error);
+    return null;
+  });
   const labelsOf = new Map<string, { label: LabelRow; addedToday: boolean }[]>();
   for (const row of assignments) {
     const label = labelById.get(row.label_id);
@@ -417,6 +580,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     system: "النظام",
   };
   const refs = new Map<string, string>();
+  const evidenceByRef = new Map<string, string[]>();
   const blocks: string[] = [];
   let budget = MAX_TRANSCRIPT_CHARS;
   for (const id of ranked) {
@@ -434,7 +598,7 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     ]
       .filter(Boolean)
       .join(" ");
-    const lines = (byConversation.get(id) ?? [])
+    const excerpts = (byConversation.get(id) ?? [])
       .filter((row) => row.role !== "system")
       .slice(-MAX_MESSAGES_PER_CONVERSATION)
       .map((row) => {
@@ -445,15 +609,15 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
             : isHuman(s)
               ? "الفريق (من الجوال)"
               : SPEAKER_LABEL[s];
-        const body =
-          row.content?.replace(/\s+/g, " ").trim().slice(0, MAX_MESSAGE_CHARS) ||
-          `[${row.message_type && row.message_type !== "text" ? row.message_type : "رسالة فارغة"}]`;
-        return `[${timeFormat.format(new Date(row.created_at))} · ${who}] ${body}`;
+        const body = row.content?.replace(/\s+/g, " ").trim().slice(0, MAX_MESSAGE_CHARS) ?? "";
+        const displayBody = body || `[${row.message_type && row.message_type !== "text" ? row.message_type : "رسالة فارغة"}]`;
+        return { body, line: `[${timeFormat.format(new Date(row.created_at))} · ${who}] ${displayBody}` };
       });
-    const block = [`### ${ref} — ${title}`, ...lines].join("\n");
+    const block = [`### ${ref} — ${title}`, ...excerpts.map((excerpt) => excerpt.line)].join("\n");
     if (block.length > budget && refs.size > 0) break;
     budget -= block.length;
     refs.set(ref, id);
+    evidenceByRef.set(ref, excerpts.map((excerpt) => excerpt.body).filter(Boolean));
     blocks.push(block);
   }
 
@@ -466,9 +630,14 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     waitingNow,
     chatsRead: refs.size,
   };
+  const bookingData = await bookingDataPromise;
+  const bookingOutcomes = (findings = new Map<string, BookingFinding>()) =>
+    bookingData ? summarizeBookingOutcomes(bookingData.contacts, bookingData.bookings, cutoff, findings) : null;
+  const baseBookingOutcomes = bookingOutcomes();
   const emptySummary = (aiUnavailable: boolean): DailyChatSummary => ({
     day,
     coveredUntil,
+    bookingOutcomes: baseBookingOutcomes,
     headline: "",
     overview: "",
     sentiment: "mixed",
@@ -493,6 +662,8 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     return { ...emptySummary(false), headline: "لا توجد محادثات في هذا اليوم بعد." };
   }
 
+  const unbookedIds = new Set(baseBookingOutcomes?.unknown.map((chat) => chat.conversationId));
+  const bookingRefs = [...refs].filter(([, id]) => unbookedIds.has(id)).map(([ref]) => ref);
   const prompt = [
     "## الحقائق المحسوبة من النظام",
     `اليوم: ${day} (حتى ${timeFormat.format(new Date(coveredUntil))} بتوقيت الرياض)`,
@@ -504,6 +675,13 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
     ...(tallies.length
       ? tallies.map(({ label, ids, addedToday }) => `- ${label.name}: ${ids.length} محادثة (أُضيف اليوم إلى ${addedToday})`)
       : ["- لا توجد"]),
+    "",
+    "## أسباب عدم الحجز",
+    `حللي bookingFindings فقط لهذه الرموز التي لم يظهر لها حجز مطابق في ركاز: ${bookingRefs.join("، ") || "لا يوجد"}.`,
+    "أعيدي pending فقط عندما تؤكد الرسائل أن طلب حجز محدد ما زال في انتظار خطوة واضحة، وليس لمجرد وجود استفسار أو صمت.",
+    "اذكري السبب فقط إذا أوضحت الرسائل أنه عائق أمام الحجز. السؤال عن السعر أو الدفع وحده لا يكفي.",
+    "لا تستنتجي أن العميلة لم ترد من مجرد غياب رسائل لاحقة. لا تصنفي متابعة حجز سابق إلا إذا كان واضحًا أنها لا تطلب حجزًا جديدًا.",
+    ...Object.entries(BOOKING_REASON_LABELS).map(([kind, label]) => `${kind}: ${label}`),
     "",
     "## المحادثات (كل سطر: [الساعة · المتحدث] النص)",
     blocks.join("\n\n"),
@@ -533,12 +711,24 @@ export async function summarizeDailyChats(rawDay?: string | null): Promise<Daily
   if (!object) return emptySummary(true);
 
   const base = emptySummary(false);
+  const findings = new Map<string, BookingFinding>();
+  for (const finding of object.bookingFindings ?? []) {
+    const ref = finding.ref.trim().replace(/^#/, "");
+    const id = refs.get(ref);
+    const evidence = finding.evidence.replace(/\s+/g, " ").trim();
+    if (
+      id && unbookedIds.has(id) && !findings.has(id) && evidence.length >= 4 &&
+      (finding.kind === "pending" || Object.hasOwn(BOOKING_REASON_LABELS, finding.kind)) &&
+      evidenceByRef.get(ref)?.some((body) => body.includes(evidence))
+    ) findings.set(id, finding.kind);
+  }
   const insightFor = new Map(
     (object.labelInsights ?? []).map((item) => [item.label.trim(), item.summary.trim()]),
   );
   const firstRef = (ref: string) => resolveRefs([ref], refs)[0];
   return {
     ...base,
+    bookingOutcomes: bookingOutcomes(findings),
     headline: object.headline?.trim() ?? "",
     overview: object.overview?.trim() ?? "",
     sentiment: object.sentiment ?? "mixed",

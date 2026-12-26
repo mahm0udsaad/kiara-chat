@@ -6,6 +6,7 @@ import { AlertTriangle, ChevronDown, Clock, History, MessageSquare, RefreshCw, S
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import { LABEL_CHIP_CLASSES } from "@/lib/label-colors";
+import type { DailyBookingOutcomes } from "@/lib/daily-booking-outcomes";
 import type { DailySummaryChat, SavedDailySummary } from "@/lib/daily-chat-summary";
 
 const todayInRiyadh = () =>
@@ -79,6 +80,38 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h3 className="mb-2 text-sm font-medium">{title}</h3>
       {children}
     </section>
+  );
+}
+
+function BookingOutcomes({ outcomes }: { outcomes: DailyBookingOutcomes | null }) {
+  return (
+    <Section title="نتائج الحجز">
+      {outcomes ? (
+        <>
+          <p className="text-base font-semibold tabular-nums">
+            {outcomes.notBooked.toLocaleString("ar")} لم يتم الحجز من أصل {outcomes.contacted.toLocaleString("ar")} تواصلن
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground tabular-nums">
+            {outcomes.booked.toLocaleString("ar")} حجزن · {outcomes.pending.length.toLocaleString("ar")} قيد المتابعة
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            مطابقة برقم الجوال مع حجوزات ركاز من أول رسالة واردة حتى نهاية الفترة الموضحة.
+          </p>
+          <ul className="mt-2 space-y-2">
+            {[
+              ...outcomes.reasons,
+              { label: "السبب غير واضح", chats: outcomes.unknown },
+              { label: "قيد المتابعة", chats: outcomes.pending },
+            ].filter(({ chats }) => chats.length > 0).map(({ label, chats }) => (
+              <li key={label} className="rounded-xl border p-2.5">
+                <p className="text-sm font-medium tabular-nums">{label} · {chats.length.toLocaleString("ar")}</p>
+                <ChatLinks chats={chats} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : <p className="text-sm text-amber-700">تعذّرت مطابقة الحجوزات مع ركاز.</p>}
+    </Section>
   );
 }
 
@@ -199,6 +232,7 @@ export function DailySummaryCard() {
 
           {summary ? (
             <>
+              {summary.bookingOutcomes !== undefined ? <BookingOutcomes outcomes={summary.bookingOutcomes} /> : null}
               {summary.aiUnavailable ? (
                 <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
                   لم يكتمل تحليل الذكاء الاصطناعي هذه المرة؛ الأرقام أدناه صحيحة. أعيدي التحليل بعد قليل.

@@ -1111,10 +1111,20 @@ export type ConversationSenderState = {
 /** A chat the daily summary points at; opens in the inbox. */
 export type DailySummaryChat = { conversationId: string; customerName: string | null };
 
+export type DailyBookingOutcomes = {
+  contacted: number;
+  booked: number;
+  notBooked: number;
+  pending: DailySummaryChat[];
+  unknown: DailySummaryChat[];
+  reasons: { label: string; chats: DailySummaryChat[] }[];
+};
+
 /** The AI read of one day's chats (server: src/lib/daily-chat-summary.ts). */
 export type DailyChatSummary = {
   day: string;
   coveredUntil: string;
+  bookingOutcomes?: DailyBookingOutcomes | null;
   headline: string;
   overview: string;
   sentiment: "positive" | "mixed" | "negative";

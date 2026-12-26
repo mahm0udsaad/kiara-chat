@@ -17,15 +17,19 @@ function load(path, imports = {}) {
 }
 
 const facts = load("src/lib/customer-service-analysis-facts.ts");
-const summary = load("src/lib/daily-chat-summary.ts", {
+const bookingOutcomes = load("src/lib/daily-booking-outcomes.ts");
+const dependencies = {
   ai: { generateObject: () => { throw new Error("no model in tests"); }, jsonSchema: (s) => s },
   "@/lib/bot/knowledge": { googleAI: () => null, isBotConfigured: () => false },
-  "@/lib/conversation-meta": { isGroupConversation: () => false },
+  "@/lib/conversation-meta": load("src/lib/conversation-meta.ts"),
   "@/lib/customer-service-analysis-facts": facts,
+  "@/lib/daily-booking-outcomes": bookingOutcomes,
   "@/lib/operations-report": { OPERATIONS_TIME_ZONE: "Asia/Riyadh" },
+  "@/lib/phone": load("src/lib/phone.ts"),
   "@/lib/supabase/admin": { getAdminSupabaseClient: () => { throw new Error("no db"); } },
   "@/lib/tenant": { KIARA_RESTAURANT_ID: "r" },
-});
+};
+const summary = load("src/lib/daily-chat-summary.ts", dependencies);
 
 const msg = (role, at, extra = {}) => ({
   id: at, conversation_id: "c", role, sender_team_member_id: null, content: "x",
@@ -72,4 +76,87 @@ test("a future day or a malformed one is refused", () => {
   assert.throws(() => summary.validateSummaryDay("06-12-2026"), summary.DailySummaryInputError);
   assert.equal(summary.validateSummaryDay("2026-12-01"), "2026-12-01");
   assert.equal(summary.validateSummaryDay(""), summary.riyadhDay());
+});
+
+test("daily summary matches inbound customers to Rekaz and keeps pending and unsupported reasons separate", async () => {
+  const day = "2026-12-06";
+  const at = (time) => `${day}T${time}:00Z`;
+  const phone = (index) => `+96650000000${index}`;
+  const threads = [
+    ["booked", phone(1), "أريد حجز مساج"],
+    ["booked-duplicate", "0500000001", "هل تم الحجز؟"],
+    ["price", phone(2), "السعر مرتفع لن أحجز"],
+    ["pending", phone(3), "أريد الموعد بعد الظهر"],
+    ["unknown", phone(4), "كم سعر المساج؟"],
+    ["staff", phone(5), "تم توصيل الأخصائية"],
+    ["outbound-only", phone(6), "أرسلت تذكيرًا"],
+    ["pending-rekaz", phone(7), "أبغى أحجز"],
+    ["cancelled", phone(8), "كنت حاجزة"],
+  ];
+  const messages = threads.map(([id, , content], index) =>
+    msg(id === "outbound-only" ? "agent" : "customer", at(`0${index + 1}:00`), { conversation_id: id, content }),
+  );
+  const conversations = threads.map(([id, customer_phone]) => ({ id, customer_phone, metadata: null }));
+  const reservations = [
+    [phone(1), at("10:00"), "Confirmed"],
+    [phone(2), at("02:00"), "Confirmed"],
+    [phone(4), "2026-12-07T08:00:00Z", "Confirmed"],
+    [phone(7), at("10:00"), "Pending"],
+    [phone(8), at("10:00"), "Cancelled"],
+  ].map(([customer_phone, booked_at, status]) => ({ customer_phone, booked_at, status }));
+  const tables = {
+    messages,
+    conversations,
+    specialists: [{ phone: phone(5) }],
+    operation_events: [{ aggregate_id: "pending", occurred_at: at("10:00"), payload: { to: "awaiting_confirmation" } }],
+    rekaz_reservations: reservations,
+  };
+  const query = (table) => {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      in: () => builder,
+      gte: () => builder,
+      lte: () => builder,
+      order: () => builder,
+      range: () => builder,
+      then: (resolve) => Promise.resolve({ data: tables[table] ?? [], error: null }).then(resolve),
+    };
+    return builder;
+  };
+  const configured = load("src/lib/daily-chat-summary.ts", {
+    ...dependencies,
+    "@/lib/bot/knowledge": { googleAI: () => null, isBotConfigured: () => true },
+    "@/lib/supabase/admin": { getAdminSupabaseClient: () => ({ from: query }) },
+    ai: {
+      jsonSchema: (schema) => schema,
+      generateObject: ({ prompt }) => {
+        const refFor = (content) => prompt.split("### ").find((part) => part.includes(content)).split(" ")[0];
+        return { object: {
+          headline: "ملخص اليوم",
+          topics: [{ title: "الحجوزات", summary: "", refs: [refFor("أريد حجز مساج")] }],
+          bookingFindings: [
+            { ref: refFor("السعر مرتفع لن أحجز"), kind: "price", evidence: "السعر مرتفع" },
+            { ref: refFor("كم سعر المساج؟"), kind: "price", evidence: "ما أقدر على السعر" },
+          ],
+        } };
+      },
+    },
+  });
+
+  const report = await configured.summarizeDailyChats(day);
+  const outcomes = report.bookingOutcomes;
+  const ids = (chats) => chats.map((chat) => chat.conversationId);
+  assert.equal(outcomes.contacted, 6);
+  assert.equal(outcomes.booked, 1);
+  assert.equal(outcomes.notBooked, 3);
+  assert.deepEqual(ids(outcomes.pending), ["pending", "pending-rekaz"]);
+  assert.deepEqual(ids(outcomes.unknown), ["unknown"]);
+  assert.deepEqual(outcomes.reasons.map(({ label, chats }) => [label, ids(chats)]), [
+    ["السعر", ["price"]],
+    ["حجز أُلغي أو أُزيل من ركاز", ["cancelled"]],
+  ]);
+  assert.equal(report.headline, "ملخص اليوم");
+  assert.deepEqual(ids(report.topics[0].chats), ["booked"]);
+  assert.equal(report.facts.chats, threads.length);
 });
