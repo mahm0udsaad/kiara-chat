@@ -281,6 +281,9 @@ const MessageBubble = memo(function MessageBubble({
   // A media message with no caption and nothing renderable still needs to say
   // *something*, otherwise the bubble is an empty box.
   const placeholder = slots.length === 0 && !message.content;
+  // Sent with a link: show the button she got, not the address.
+  const sentLink = message.metadata?.link as { label: string; url: string } | undefined;
+  const link = sentLink?.url && message.content?.endsWith(sentLink.url) ? sentLink : null;
   // In a group, "who said this" is the whole point — the ingest webhook stamps
   // it on the message because the thread itself is the group, not a person.
   const speaker =
@@ -477,8 +480,31 @@ const MessageBubble = memo(function MessageBubble({
             ...rtlText,
           }}
         >
-          {linkedText(message.content, outbound ? colors.onBrand : colors.brand)}
+          {linkedText(
+            link ? message.content.slice(0, -link.url.length).trimEnd() : message.content,
+            outbound ? colors.onBrand : colors.brand,
+          )}
         </Text>
+      ) : null}
+      {link ? (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={link.label}
+          onPress={() => void Linking.openURL(link.url)}
+          style={({ pressed }) => ({
+            minHeight: hitSize.min,
+            alignItems: "center",
+            justifyContent: "center",
+            marginTop: spacing.xs,
+            borderRadius: radius.md,
+            backgroundColor: "rgba(255,255,255,0.16)",
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Text style={{ ...type.calloutStrong, color: outbound ? colors.onBrand : colors.brand }}>
+            {link.label}
+          </Text>
+        </Pressable>
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
@@ -1251,6 +1277,11 @@ export default function ConversationScreen() {
             initialDraft={forwardedDraft}
             replyTarget={replyTarget}
             onClearReply={() => setReplyTarget(null)}
+            customer={
+              isGroup
+                ? null
+                : { phone: current.customer_phone, name: current.customer_name ?? null }
+            }
           />
         )}
       </View>

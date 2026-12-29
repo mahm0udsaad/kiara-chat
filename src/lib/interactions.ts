@@ -17,7 +17,7 @@ import {
   transportErrorCode,
   transportFor,
 } from "@/lib/transport";
-import type { MessageTransport, OutboundQuote, SendResult } from "@/lib/transport/types";
+import type { MessageLink, MessageTransport, OutboundQuote, SendResult } from "@/lib/transport/types";
 import { nativeQuoteFor, type ReplyTarget } from "@/lib/reply-context";
 import type { ReplyTo } from "@/lib/reply-quote";
 import { getServiceWindow, isWindowClosedError } from "@/lib/transport/window";
@@ -482,6 +482,7 @@ function deliverTextReply(params: {
   customerName: string | null;
   body: string;
   quoted: OutboundQuote | null;
+  link?: MessageLink;
   route: ReplyRoute;
 }): void {
   after(async () => {
@@ -489,7 +490,7 @@ function deliverTextReply(params: {
     // Chosen and checked before the row was written; never swapped here.
     const { transport } = params.route;
     const configured = true;
-    const sendOptions = { from: params.route.from, quoted: params.quoted };
+    const sendOptions = { from: params.route.from, quoted: params.quoted, link: params.link };
 
     let status = "queued";
     let providerId: string | null = null;
@@ -650,6 +651,8 @@ export async function sendReply(
   clientRequestId: string = randomUUID(),
   /** The message being answered, from `loadReplyTarget`. */
   replyTarget?: ReplyTarget | null,
+  /** The link `body` ends with, shown as a button where the number can. */
+  link?: MessageLink,
 ): Promise<{ messageId: string | null; sent: boolean }> {
   const admin = getAdminSupabaseClient();
   const { data: conv } = await admin
@@ -691,6 +694,8 @@ export async function sendReply(
           reply_to: replyTo,
           replied_to_message_id: replyTo.message_id,
         } : {}),
+        // Only where she gets a button; elsewhere the address is in the text.
+        ...(link && route.transport.provider === "meta" ? { link } : {}),
       },
       // Stable attribution for per-employee reporting; the email in metadata
       // is only a human-readable fallback.
@@ -726,6 +731,7 @@ export async function sendReply(
       senderId: route.senderId,
       provider: route.transport.provider,
     }),
+    link,
     route,
   });
 
@@ -881,7 +887,7 @@ export async function sendMediaReply(
         filename: string | null;
       },
   caption: string,
-  options: { ptt?: boolean; clientRequestId?: string } = {},
+  options: { ptt?: boolean; clientRequestId?: string; link?: MessageLink } = {},
 ): Promise<{ messageId: string | null; sent: boolean }> {
   const admin = getAdminSupabaseClient();
   const { data: conv } = await admin
@@ -987,6 +993,7 @@ export async function sendMediaReply(
         sender_account: route.senderId,
         media: [slot],
         ...(options.ptt ? { voice_note: true } : {}),
+        ...(options.link && route.transport.provider === "meta" ? { link: options.link } : {}),
       },
       sender_team_member_id: sender.teamMemberId ?? null,
       channel: "whatsapp",
@@ -1024,6 +1031,7 @@ export async function sendMediaReply(
       filename: file.filename ?? undefined,
       caption: caption || undefined,
       ptt: options.ptt,
+      link: options.link,
       // Twilio fetches media rather than accepting bytes; the copy stored
       // above is what it fetches. OpenWA ignores this and uses base64.
       storagePath: slot.storage_path,

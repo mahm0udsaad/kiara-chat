@@ -26,6 +26,7 @@ import {
   type PendingAttachment,
 } from "@/components/inbox/attachment-preview";
 import { CatalogSheet } from "@/components/inbox/catalog-sheet";
+import { LoyaltySheet } from "@/components/inbox/loyalty-sheet";
 import { PrimaryButton } from "@/components/primary-button";
 import { SavedRepliesSheet } from "@/components/inbox/saved-replies-sheet";
 import { TemplatesSheet } from "@/components/inbox/templates-sheet";
@@ -73,6 +74,7 @@ export function Composer({
   initialDraft = "",
   replyTarget,
   onClearReply,
+  customer = null,
 }: {
   conversationId: string;
   /** An empty outbound thread must begin with an approved WhatsApp template. */
@@ -81,6 +83,8 @@ export function Composer({
   initialDraft?: string;
   replyTarget?: ReplyTarget | null;
   onClearReply?: () => void;
+  /** Who the chat is with; null in a group, which has no loyalty card. */
+  customer?: { phone: string; name: string | null } | null;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -132,6 +136,7 @@ export function Composer({
   };
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [loyaltyOpen, setLoyaltyOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -683,6 +688,13 @@ export function Composer({
               label="الباقات والخدمات"
               onPress={() => runFromMenu(() => setCatalogOpen(true))}
             />
+            {customer && !fieldTeam ? (
+              <MenuRow
+                icon="checkmark.circle"
+                label="بطاقة الولاء"
+                onPress={() => runFromMenu(() => setLoyaltyOpen(true))}
+              />
+            ) : null}
             <MenuRow
               icon="photo"
               label="صورة أو فيديو"
@@ -739,6 +751,18 @@ export function Composer({
         onClose={() => setCatalogOpen(false)}
         onPick={(item, text) => void pickCatalogItem(item, text)}
       />
+
+      {customer ? (
+        <LoyaltySheet
+          open={loyaltyOpen}
+          onClose={() => setLoyaltyOpen(false)}
+          conversationId={conversationId}
+          senderAccountId={outgoingSender}
+          linkAsButton={selectedSender?.provider === "meta"}
+          phone={customer.phone}
+          name={customer.name}
+        />
+      ) : null}
 
       <AttachmentPreview
         attachments={pending}

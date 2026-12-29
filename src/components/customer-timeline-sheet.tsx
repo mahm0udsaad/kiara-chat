@@ -17,6 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { ConversationAuditPanel } from "@/components/audit-trail";
+import { LoyaltyPanel } from "@/components/loyalty-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -265,6 +266,8 @@ function TimelineBody({
           </a>
         </Button>
       ) : null}
+
+      <LoyaltyPanel key={customer.phone} phone={customer.phone} name={customer.name} isAdmin={isAdmin} />
 
       <AnalysisSection
         analysis={analysis}

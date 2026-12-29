@@ -46,6 +46,7 @@ import {
   X,
   Trash2,
   Smartphone,
+  Gift,
 } from "lucide-react";
 
 // Lazy — keep the large order form out of the initial inbox bundle. The module
@@ -59,6 +60,9 @@ const CreateOrderSheet = lazy(loadCreateOrderSheet);
 
 // Same treatment for the catalogue sheet: ~80 services with descriptions have
 // no business in the inbox's first paint.
+const LoyaltyPanel = lazy(() =>
+  import("@/components/loyalty-panel").then((module) => ({ default: module.LoyaltyPanel }))
+);
 const CatalogSheet = lazy(() =>
   import("./catalog-sheet").then((module) => ({ default: module.CatalogSheet }))
 );
@@ -471,6 +475,7 @@ export function InboxClient({
   const [notes, setNotes] = useState<InternalNote[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [loyaltyOpen, setLoyaltyOpen] = useState(false);
   // Naming the customer from the thread header.
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -1278,6 +1283,19 @@ export function InboxClient({
     [selected, router, sender.outgoing]
   );
 
+  /** A message the loyalty panel sent on the server: bring it into the thread. */
+  const showSentMessages = useCallback(async () => {
+    if (!selected) return;
+    const res = await fetch(
+      `/api/conversations/${selected.id}/messages?limit=${MESSAGE_PAGE_SIZE}`
+    ).catch(() => null);
+    if (res?.ok) {
+      const sent = (await res.json()).messages ?? [];
+      setMessages((prev) => mergeMessages(prev, sent));
+    }
+    router.refresh();
+  }, [selected, router]);
+
   /**
    * Picking files stages them for review instead of sending — same as
    * WhatsApp. Nothing uploads until the preview's send button is pressed.
@@ -1993,6 +2011,20 @@ export function InboxClient({
                   conversationId={selected.id}
                   disabled={isGroupConversation(selected)}
                 />
+                {!isGroupConversation(selected) ? (
+                  <Button
+                    type="button"
+                    onClick={() => setLoyaltyOpen(true)}
+                    aria-label="برنامج الولاء"
+                    aria-haspopup="dialog"
+                    variant="secondary"
+                    size="lg"
+                    className="min-h-10 shrink-0"
+                  >
+                    <Gift data-icon="inline-start" aria-hidden="true" />
+                    <span className="hidden sm:inline">الولاء</span>
+                  </Button>
+                ) : null}
                 {/* Create the visit first; dispatch happens from /orders. */}
                 <Button
                   type="button"
@@ -2437,6 +2469,16 @@ export function InboxClient({
                               setCatalogOpen(true);
                             }}
                           />
+                          {!isGroupConversation(selected) ? (
+                            <MenuItem
+                              icon={<Gift size={16} aria-hidden="true" />}
+                              label="بطاقة الولاء"
+                              onClick={() => {
+                                setPlusOpen(false);
+                                setLoyaltyOpen(true);
+                              }}
+                            />
+                          ) : null}
                           {savedReplies.length ? (
                             <MenuItem
                               icon={<MessageSquareText size={16} aria-hidden="true" />}
@@ -2947,6 +2989,31 @@ export function InboxClient({
                   onPick={pickCatalogItem}
                 />
               </Suspense>
+            ) : null}
+
+            {loyaltyOpen && !isGroupConversation(selected) ? (
+              <Modal
+                open={loyaltyOpen}
+                onClose={() => setLoyaltyOpen(false)}
+                title="برنامج الولاء"
+                mobileBottomSheet
+              >
+                <Suspense fallback={<Loader2 size={16} className="mx-auto my-8 animate-spin" />}>
+                  <LoyaltyPanel
+                    key={selected.id}
+                    phone={selected.customer_phone}
+                    name={selected.customer_name}
+                    isAdmin={isAdmin}
+                    chat={{
+                      conversationId: selected.id,
+                      senderAccountId: sender.outgoing,
+                      linkAsButton: sender.selected?.provider === "meta",
+                      canReply,
+                      onSent: () => void showSentMessages(),
+                    }}
+                  />
+                </Suspense>
+              </Modal>
             ) : null}
 
             {orderSheetMounted ? (

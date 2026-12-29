@@ -3,11 +3,14 @@
 import { Settings } from "lucide-react";
 import { BotSettingsCard } from "@/components/bot-settings-card";
 import { CatalogManager } from "@/components/catalog-manager";
+import { LoyaltyProgramCard } from "@/components/loyalty-program-card";
 import { RekazConnectCard } from "@/components/rekaz-connect-card";
 import { SavedRepliesManager } from "@/components/saved-replies-manager";
 import { WelcomeMessageCard } from "@/components/welcome-message-card";
 import type { BotSettings } from "@/lib/bot-schedule";
 import type { CatalogItem } from "@/lib/catalog";
+import type { LoyaltyOverview } from "@/lib/loyalty";
+import type { LoyaltySettings } from "@/lib/loyalty-types";
 import type { RekazConnectionStatus } from "@/lib/rekaz-connection";
 import type { SavedReply } from "@/lib/saved-replies";
 import type { WelcomeSettings } from "@/lib/welcome-message";
@@ -18,6 +21,7 @@ export function SettingsClient({
   savedReplies,
   catalog,
   rekaz,
+  loyalty,
 }: {
   bot: BotSettings;
   welcome: WelcomeSettings;
@@ -25,6 +29,7 @@ export function SettingsClient({
   savedReplies: SavedReply[];
   catalog: CatalogItem[];
   rekaz: RekazConnectionStatus | null;
+  loyalty: { settings: LoyaltySettings; overview: LoyaltyOverview; walletReady: boolean } | null;
 }) {
   return (
     <div className="mx-auto max-w-lg px-4 py-6" dir="rtl">
@@ -43,6 +48,13 @@ export function SettingsClient({
       <RekazConnectCard initial={rekaz} />
       <SavedRepliesManager initial={savedReplies} />
       <CatalogManager initial={catalog} />
+      {loyalty ? (
+        <LoyaltyProgramCard
+          initial={loyalty.settings}
+          overview={loyalty.overview}
+          walletReady={loyalty.walletReady}
+        />
+      ) : null}
       <WelcomeMessageCard initial={welcome} quietDays={welcomeQuietDays} />
       <BotSettingsCard initial={bot} />
     </div>

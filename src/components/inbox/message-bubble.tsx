@@ -289,7 +289,24 @@ export function MessageBubble({ message }: { message: Message }) {
   const align = isCustomer ? "justify-start" : "justify-end";
   const dir = AR.test(message.content || "") ? "rtl" : "ltr";
 
-  const meta = (message.metadata as { media?: MediaSlot[]; reply_to?: ReplyTo }) || {};
+  const meta = (message.metadata as {
+    media?: MediaSlot[];
+    reply_to?: ReplyTo;
+    link?: { label: string; url: string };
+  }) || {};
+  // Sent with a link: show the button she got, not the address.
+  const link = meta.link?.url && message.content?.endsWith(meta.link.url) ? meta.link : null;
+  const text = link ? message.content!.slice(0, -link.url.length).trimEnd() : message.content;
+  const linkButton = link ? (
+    <a
+      href={link.url}
+      target="_blank"
+      rel="noreferrer"
+      className="mt-2 block rounded-lg bg-white/15 px-3 py-2 text-center text-sm font-semibold ring-1 ring-white/30 hover:bg-white/25"
+    >
+      {link.label}
+    </a>
+  ) : null;
   const quote = meta.reply_to ? (
     <ReplyQuote replyTo={meta.reply_to} isCustomer={isCustomer} />
   ) : null;
@@ -362,9 +379,8 @@ export function MessageBubble({ message }: { message: Message }) {
               messageType={message.message_type}
             />
           ))}
-          {message.content ? (
-            <p className="whitespace-pre-wrap">{message.content}</p>
-          ) : null}
+          {text ? <p className="whitespace-pre-wrap">{text}</p> : null}
+          {linkButton}
           <MetaFooter message={message} />
         </div>
       </div>
@@ -382,12 +398,13 @@ export function MessageBubble({ message }: { message: Message }) {
       >
         {quote}
         {message.content ? (
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <p className="whitespace-pre-wrap">{text}</p>
         ) : (
           <p className="whitespace-pre-wrap italic opacity-70" dir="rtl">
             {emptyMessageLabel(message.message_type)}
           </p>
         )}
+        {linkButton}
         <MetaFooter message={message} />
       </div>
     </div>

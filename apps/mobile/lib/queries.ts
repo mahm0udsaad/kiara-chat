@@ -1,3 +1,4 @@
+import type { LoyaltyPanelData, LoyaltyTrack } from "@/lib/loyalty-text";
 import { readCachedReport, writeCachedReport } from "@/lib/report-cache";
 import {
   useInfiniteQuery,
@@ -133,6 +134,7 @@ export const queryKeys = {
     ["field-orders", view ?? "all", dayStart ?? ""] as const,
   fieldOrder: (id: string) => ["field-order", id] as const,
   customerTimeline: (phone: string) => ["customer-timeline", phone] as const,
+  loyaltyCard: (phone: string) => ["loyalty-card", phone] as const,
   callPermission: (id: string) => ["call-permission", id] as const,
   conversationNotes: (id: string) => ["conversation-notes", id] as const,
   conversationAudit: (id: string) => ["conversation-audit", id] as const,
@@ -2273,5 +2275,83 @@ export function useSetConversationSender(conversationId: string) {
       if (context?.previous) queryClient.setQueryData(key, context.previous);
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+// ------------------------------------------------------------ loyalty card
+
+/** Her loyalty card, with the Rekaz bookings not turned into stamps yet. */
+export function useLoyaltyCard(phone: string) {
+  return useQuery({
+    queryKey: queryKeys.loyaltyCard(phone),
+    queryFn: () =>
+      apiRequest<LoyaltyPanelData>(`/loyalty/customers/${encodeURIComponent(phone)}`),
+    enabled: Boolean(phone),
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateLoyaltyCard(phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string | null) =>
+      apiRequest<LoyaltyPanelData>(`/loyalty/customers/${encodeURIComponent(phone)}`, {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }),
+    onSuccess: (data) => queryClient.setQueryData(queryKeys.loyaltyCard(phone), data),
+  });
+}
+
+export type LoyaltyChange =
+  | { kind: "visit"; services: number; massage: number; bookings: string[] }
+  | { kind: "visit_undo" }
+  | { kind: "reward_redeemed"; track: LoyaltyTrack };
+
+export function useLoyaltyAction(phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      cardId,
+      ...change
+    }: {
+      cardId: string;
+      /** The notice she approved; null records the change without one. */
+      message?: string | null;
+      /** The stamps on her screen, so a stale count is refused. */
+      expected: Record<string, number>;
+    } & LoyaltyChange) =>
+      apiRequest<LoyaltyPanelData>(`/loyalty/cards/${cardId}/actions`, {
+        method: "POST",
+        body: JSON.stringify(change),
+        timeoutMs: SEND_TIMEOUT_MS,
+      }),
+    onSuccess: (data) => queryClient.setQueryData(queryKeys.loyaltyCard(phone), data),
+    // A refusal usually means the card changed elsewhere: show it as it is now.
+    onError: () => void queryClient.invalidateQueries({ queryKey: queryKeys.loyaltyCard(phone) }),
+  });
+}
+
+/** Sends the card (or a stamp update) into her chat. */
+export function useSendLoyaltyInChat(conversationId: string, phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      kind: "invite" | "update";
+      body: string;
+      senderAccountId?: string;
+      idempotencyKey: string;
+    }) =>
+      apiRequest<{ messageId: string | null }>(`/conversations/${conversationId}/loyalty`, {
+        method: "POST",
+        body: JSON.stringify(input),
+        timeoutMs: SEND_TIMEOUT_MS,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loyaltyCard(phone) });
+    },
   });
 }

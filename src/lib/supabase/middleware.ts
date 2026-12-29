@@ -20,6 +20,14 @@ const publicPrefixes = [
   "/api/mobile/",
   "/api/session/",
   "/session/",
+  // Loyalty card: the customer's page and files (the card token is the
+  // credential) and Apple's PassKit web service (ApplePass token).
+  "/card/",
+  "/api/wallet/",
+  "/api/loyalty/pass/",
+  "/api/loyalty/qr/",
+  "/api/loyalty/claim/",
+  "/api/loyalty/invite-image",
 ];
 
 /**

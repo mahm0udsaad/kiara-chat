@@ -23,6 +23,18 @@ export interface OutboundMedia {
    * this path — which makes it required in practice, not optional.
    */
   storagePath?: string | null;
+  link?: MessageLink;
+}
+
+/**
+ * The link a message ends with. The text always carries the URL as its last
+ * line, so any transport delivers a tappable link; the Business Platform shows
+ * it as a button instead, with the address left out of the text.
+ */
+export interface MessageLink {
+  /** Button wording, at most 20 characters. */
+  label: string;
+  url: string;
 }
 
 /** One value for a template's positional variables, keyed "1", "2", … */
@@ -40,6 +52,7 @@ export interface SendOptions {
   from?: string | null;
   /** The message this one replies to, shown as a quote in WhatsApp. */
   quoted?: OutboundQuote | null;
+  link?: MessageLink;
 }
 
 /**

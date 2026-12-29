@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CustomerAnalysisView } from "@/components/customer-analysis-view";
+import { LoyaltyCardSection } from "@/components/loyalty-card-section";
 import { PrimaryButton } from "@/components/primary-button";
 import { EmptyState, ErrorState, InlineAlert } from "@/components/screen-state";
 import { Badge } from "@/components/ui/badge";
@@ -788,6 +789,8 @@ export default function CustomerProfileScreen() {
                 ) : null}
               </Card>
             ) : null}
+
+            <LoyaltyCardSection phone={phone} name={customer?.name || name || null} />
 
             {/* The model call is never made on open — an employee asks for it. */}
             <Card>

@@ -2,6 +2,7 @@ import { signMediaUrl } from "@/lib/storage-media";
 import { metaCloudConfig, metaErrorCode, metaGraphCall, isMetaCloudConfigured } from "./meta-api";
 import { metaTemplateHeaderImage, resolveMetaTemplateIdentifier } from "./meta-content";
 import type {
+  MessageLink,
   MessageTransport,
   OutboundMedia,
   SendResult,
@@ -49,10 +50,36 @@ function refusedAsInvalid(error: unknown): boolean {
   return /^(100|131009)(_|$)/.test(metaErrorCode(error) ?? "");
 }
 
+/** Text over a link button, with a picture above it when there is one. */
+function linkButtonMessage(text: string, link: MessageLink, imageUrl?: string) {
+  const body = text.endsWith(link.url) ? text.slice(0, -link.url.length).trimEnd() : text;
+  return {
+    recipient_type: "individual",
+    type: "interactive",
+    interactive: {
+      type: "cta_url",
+      ...(imageUrl ? { header: { type: "image", image: { link: imageUrl } } } : {}),
+      body: { text: body },
+      action: {
+        name: "cta_url",
+        parameters: { display_text: link.label, url: link.url },
+      },
+    },
+  };
+}
+
 export const metaTransport: MessageTransport = {
   provider: "meta",
 
   async sendText(toE164, body, options) {
+    if (options?.link) {
+      try {
+        return await sendMessage({ to: recipient(toE164), ...linkButtonMessage(body, options.link) });
+      } catch (error) {
+        if (!refusedAsInvalid(error)) throw error;
+        console.warn("[meta] link button refused; sending the link as text", error);
+      }
+    }
     const message = {
       recipient_type: "individual",
       to: recipient(toE164),
@@ -79,6 +106,17 @@ export const metaTransport: MessageTransport = {
     const link = await signMediaUrl(media.storagePath, MEDIA_URL_TTL_SECONDS);
     if (!link) throw new Error("META_MEDIA_URL_FAILED: could not sign media URL");
     const type = mediaType(media.contentType);
+    if (media.link && type === "image") {
+      try {
+        return await sendMessage({
+          to: recipient(toE164),
+          ...linkButtonMessage(media.caption ?? "", media.link, link),
+        });
+      } catch (error) {
+        if (!refusedAsInvalid(error)) throw error;
+        console.warn("[meta] link button refused; sending the link in the caption", error);
+      }
+    }
     const value: Record<string, string> = { link };
     if (type === "document" && media.filename) value.filename = media.filename;
     if ((type === "image" || type === "video" || type === "document") && media.caption) {
