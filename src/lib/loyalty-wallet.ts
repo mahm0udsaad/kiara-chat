@@ -226,9 +226,12 @@ function stones(cx: number, cy: number, size: number, fill: string): string {
 export function stripSvg(rows: StampRow[]): string {
   const W = 750;
   const H = 246;
-  const gap = 16;
+  // Wallet fills the strip's height and crops its sides: about 640 of the 750
+  // show on an iPhone 16e, so the stamps stay well inside that.
+  const safe = 590;
+  const gap = 14;
   const most = Math.max(...rows.map((row) => row.required + 1));
-  const size = Math.min((W - 90 - gap * (most - 1)) / most, (H - 40 - gap * (rows.length - 1)) / rows.length);
+  const size = Math.min((safe - gap * (most - 1)) / most, (H - 40 - gap * (rows.length - 1)) / rows.length);
   const radius = size / 2;
   const top = (H - rows.length * size - (rows.length - 1) * gap) / 2;
 
