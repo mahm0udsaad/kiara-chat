@@ -15,6 +15,7 @@ import {
 import { arDate, arNumber as ar, programLines, trackLine } from "@/lib/loyalty-types";
 import type { LoyaltyTrackView } from "@/lib/loyalty-types";
 import { logoDataUrl, walletConfigured } from "@/lib/loyalty-wallet";
+import { isInAppBrowser } from "@/lib/wallet-browser";
 import { DEFAULT_SENDER_ID, loadSenders } from "@/lib/whatsapp-senders";
 
 /**
@@ -147,6 +148,7 @@ export default async function LoyaltyCardPage({
             passUrl={`/api/loyalty/pass/${card.public_token}`}
             inWallet={inWallet}
             canOpenWallet={/iPhone|iPod/i.test(userAgent)}
+            inAppBrowser={isInAppBrowser(userAgent)}
             autoOpen={!card.wallet_added_at && !ready.length && !held.length}
           />
         ) : null}

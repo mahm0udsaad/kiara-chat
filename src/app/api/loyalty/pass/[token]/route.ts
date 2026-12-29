@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { findCardByToken, getLoyaltySettings } from "@/lib/loyalty";
 import { buildPass } from "@/lib/loyalty-wallet";
+import { isInAppBrowser } from "@/lib/wallet-browser";
 
 /**
  * GET /api/loyalty/pass/:token — the customer's card as a .pkpass. Safari on
@@ -10,8 +11,17 @@ import { buildPass } from "@/lib/loyalty-wallet";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ token: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
+  // An app's own browser would print the file as garbage: back to the card page.
+  const userAgent = request.headers.get("user-agent") ?? "";
+  if (isInAppBrowser(userAgent)) {
+    console.info("[loyalty] pass asked for inside an app browser", userAgent);
+    return new NextResponse(null, {
+      status: 303,
+      headers: { Location: `/card/${encodeURIComponent(token)}`, "Cache-Control": "no-store" },
+    });
+  }
   const card = await findCardByToken(token);
   if (!card) return NextResponse.json({ error: "البطاقة غير موجودة" }, { status: 404 });
 
