@@ -591,6 +591,17 @@ export async function listHeldRewards(cardId: string): Promise<LoyaltyHeldReward
     }));
 }
 
+/** Whether the card is in a phone's Wallet right now (removing it unregisters). */
+export async function isInWallet(serialNumber: string): Promise<boolean> {
+  const { data, error } = await getAdminSupabaseClient()
+    .from("loyalty_wallet_registrations")
+    .select("device_library_id")
+    .eq("serial_number", serialNumber)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
 /** Everything the staff screens show about one customer's card. */
 export async function loadPanel(
   card: LoyaltyCardRow | null,

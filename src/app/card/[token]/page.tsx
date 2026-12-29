@@ -6,6 +6,7 @@ import {
   appOrigin,
   findCardByToken,
   getLoyaltySettings,
+  isInWallet,
   listHeldRewards,
   toProgramView,
   trackViews,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/loyalty";
 import { arDate, arNumber as ar, programLines, trackLine } from "@/lib/loyalty-types";
 import type { LoyaltyTrackView } from "@/lib/loyalty-types";
-import { walletConfigured } from "@/lib/loyalty-wallet";
+import { logoDataUrl, walletConfigured } from "@/lib/loyalty-wallet";
 import { DEFAULT_SENDER_ID, loadSenders } from "@/lib/whatsapp-senders";
 
 /**
@@ -68,7 +69,11 @@ export default async function LoyaltyCardPage({
   const tracks = trackViews(card, settings);
   const ready = tracks.filter((track) => track.ready);
   const welcome = welcomeOf(card);
-  const held = await listHeldRewards(card.id);
+  const [held, inWallet, logo] = await Promise.all([
+    listHeldRewards(card.id),
+    isInWallet(card.serial_number),
+    logoDataUrl(),
+  ]);
   const whatsapp = held.length ? await whatsappNumber() : null;
 
   return (
@@ -78,7 +83,7 @@ export default async function LoyaltyCardPage({
           <LeafWatermark />
           <header className="relative flex items-start justify-between px-6 pt-6">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/kiara-spa-logo.png" alt="Kiara Spa" className="h-14 w-auto" />
+            <img src={logo} alt="Kiara Spa" className="h-14 w-auto" />
             {welcome ? (
               <div className="rounded-2xl bg-[#11361d] px-4 py-2 text-center text-[#f1e2c4]">
                 <p className="text-lg font-bold leading-6">خصم {ar(welcome.percent)}٪</p>
@@ -140,6 +145,8 @@ export default async function LoyaltyCardPage({
         {canAddToWallet && isApple ? (
           <AddToWallet
             passUrl={`/api/loyalty/pass/${card.public_token}`}
+            inWallet={inWallet}
+            canOpenWallet={/iPhone|iPod/i.test(userAgent)}
             autoOpen={!card.wallet_added_at && !ready.length && !held.length}
           />
         ) : null}

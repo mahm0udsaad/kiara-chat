@@ -12,35 +12,108 @@ import type { LoyaltyTrack } from "@/lib/loyalty-types";
 /** Browsers inside other apps cannot open a pass; they get the button only. */
 const IN_APP = /Instagram|FBAN|FBAV|Snapchat|TikTok|musical_ly/i;
 
+/** How long to watch for the card reaching Wallet after the sheet opens. */
+const WATCH_MS = 90_000;
+
 /**
- * «إضافة إلى Apple Wallet». On an iPhone that has not added the card yet, the
- * Wallet sheet opens by itself once, so the link in the chat is one tap from
- * the «Add» button. The button stays for when she dismisses it.
+ * «إضافة إلى Apple Wallet», and «تمت الإضافة» once it is there. On an iPhone
+ * that has not added the card yet, the Wallet sheet opens by itself once, so
+ * the link in the chat is one tap from the «Add» button.
+ *
+ * The browser never says whether she tapped «Add». Her phone tells our server
+ * when it has the card, so the page asks the server while the sheet is up.
  */
-export function AddToWallet({ passUrl, autoOpen }: { passUrl: string; autoOpen: boolean }) {
+export function AddToWallet({
+  passUrl,
+  autoOpen,
+  inWallet,
+  canOpenWallet,
+}: {
+  passUrl: string;
+  autoOpen: boolean;
+  inWallet: boolean;
+  /** Only an iPhone has a Wallet app to go to. */
+  canOpenWallet: boolean;
+}) {
+  const router = useRouter();
   const opened = useRef(false);
+  const [watching, setWatching] = useState(false);
+
   useEffect(() => {
     if (!autoOpen || opened.current) return;
     if (!/iPhone|iPod|iPad/.test(navigator.userAgent) || IN_APP.test(navigator.userAgent)) return;
-    const key = `wallet-opened:${passUrl}`;
-    try {
-      if (sessionStorage.getItem(key)) return;
-      sessionStorage.setItem(key, "1");
-    } catch {
-      // Storage is off: opening again after a reload is harmless.
+    const open = () => {
+      if (opened.current) return;
+      opened.current = true;
+      const key = `wallet-opened:${passUrl}`;
+      try {
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+      } catch {
+        // Storage is off: opening again after a reload is harmless.
+      }
+      setWatching(true);
+      window.location.assign(passUrl);
+    };
+    // Leaving for the pass cancels whatever is still loading, so wait for it.
+    if (document.readyState === "complete") {
+      const timer = setTimeout(open, 0);
+      return () => clearTimeout(timer);
     }
-    opened.current = true;
-    window.location.assign(passUrl);
+    window.addEventListener("load", open, { once: true });
+    return () => window.removeEventListener("load", open);
   }, [autoOpen, passUrl]);
 
+  useEffect(() => {
+    if (!watching || inWallet) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") router.refresh();
+    };
+    const poll = setInterval(refresh, 2500);
+    const stop = setTimeout(() => clearInterval(poll), WATCH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(stop);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [watching, inWallet, router]);
+
   return (
-    <a
-      href={passUrl}
-      className="flex h-14 items-center justify-center gap-3 rounded-2xl bg-black text-base font-semibold text-white active:opacity-80"
-    >
-      <WalletGlyph />
-      إضافة إلى Apple Wallet
-    </a>
+    <div role="status">
+      {inWallet ? (
+        <div className="rounded-2xl bg-[#faf6ee] p-5 text-center ring-1 ring-[#d5c09a]">
+          <p className="text-lg font-bold">تمت إضافة البطاقة إلى محفظتك ✓</p>
+          <p className="mt-1 text-sm leading-6 text-[#11361d]/80">
+            ستصلك أختامك ومكافآتك على شاشة جوالك.
+          </p>
+          {canOpenWallet ? (
+            <a
+              href="shoebox://"
+              className="mt-4 flex h-14 items-center justify-center gap-3 rounded-2xl bg-black text-base font-semibold text-white active:opacity-80"
+            >
+              <WalletGlyph />
+              اذهبي إلى محفظتك
+            </a>
+          ) : null}
+          <a
+            href={passUrl}
+            className="mt-2 inline-flex min-h-11 items-center px-4 text-sm text-[#7d6238] underline underline-offset-4"
+          >
+            إضافتها إلى جهاز آخر
+          </a>
+        </div>
+      ) : (
+        <a
+          href={passUrl}
+          onClick={() => setWatching(true)}
+          className="flex h-14 items-center justify-center gap-3 rounded-2xl bg-black text-base font-semibold text-white active:opacity-80"
+        >
+          <WalletGlyph />
+          إضافة إلى Apple Wallet
+        </a>
+      )}
+    </div>
   );
 }
 

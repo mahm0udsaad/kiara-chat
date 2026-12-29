@@ -88,6 +88,22 @@ function walletConfig(): WalletConfig | null {
   };
 }
 
+let logoUrl: Promise<string> | null = null;
+
+/**
+ * The logo as a data URL for the customer's page. Inline because that page
+ * opens the Wallet sheet by itself, and leaving for the pass cancels any image
+ * still downloading: the logo came up broken on a real iPhone.
+ */
+export function logoDataUrl(): Promise<string> {
+  logoUrl ??= sharp(KIARA_SPA_LOGO_PNG)
+    .resize({ width: 260 })
+    .png({ palette: true })
+    .toBuffer()
+    .then((png) => `data:image/png;base64,${png.toString("base64")}`);
+  return logoUrl;
+}
+
 export function walletConfigured(): boolean {
   return walletConfig() !== null;
 }
