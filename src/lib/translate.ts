@@ -18,10 +18,11 @@ const MODEL = process.env.KIARA_BOT_MODEL || "gemini-3.6-flash";
  * allowed — the employee watching a spinner with no text under it, unable to
  * tell whether anything was still happening.
  *
- * The fallback was always the Arabic original; this only decides how soon we
- * settle for it.
+ * Eight seconds was too tight: with the model thinking at its default level a
+ * third of December's dispatches ran out of time. Thinking is now kept low and
+ * dispatch only sends the short pieces that have no written translation.
  */
-const TRANSLATE_TIMEOUT_MS = 8_000;
+const TRANSLATE_TIMEOUT_MS = 12_000;
 
 export async function translateMessage(
   text: string,
@@ -38,6 +39,7 @@ export async function translateMessage(
       // One retry, not two: a second attempt is worth its ~2s, a third is not
       // when the whole call is optional and someone is waiting on it.
       maxRetries: 1,
+      providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } },
       abortSignal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
       system: [
         `You translate WhatsApp messages sent to a spa's staff. Translate the user's message into ${targetLanguage}.`,

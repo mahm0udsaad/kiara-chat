@@ -459,6 +459,16 @@ export type DispatchPreview = {
   specialistMessage: string;
   specialistLanguage: string;
   automaticAdditions: string[];
+  /** Differences from Rekaz and gaps in the text. Absent on an older server. */
+  notices?: string[];
+  /** Confirmed Rekaz bookings that day which this order does not include. */
+  missingServices?: {
+    sourceId: string;
+    name: string;
+    minutes: number;
+    startsAt: string;
+    providers: string[];
+  }[];
 };
 
 export type MobilePage<T> = {

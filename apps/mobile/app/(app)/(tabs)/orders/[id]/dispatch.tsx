@@ -50,7 +50,7 @@ import {
   useOrder,
 } from "@/lib/queries";
 import { useTheme } from "@/providers/theme-provider";
-import type { OrderDetailResponse } from "@/types/api";
+import type { DispatchPreview, OrderDetailResponse } from "@/types/api";
 
 const noteMaxLength = 500;
 /** Matches the API's cap — a door photo is a snapshot, not an album. */
@@ -357,6 +357,10 @@ function DispatchForm({
   const [specialistMessage, setSpecialistMessage] = useState("");
   const [specialistLanguage, setSpecialistLanguage] = useState("العربية");
   const [automaticAdditions, setAutomaticAdditions] = useState<string[]>([]);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [missingServices, setMissingServices] = useState<
+    NonNullable<DispatchPreview["missingServices"]>
+  >([]);
   const [reviewing, setReviewing] = useState(false);
   /**
    * What the last attempt actually did. The screen used to close itself on
@@ -508,7 +512,7 @@ function DispatchForm({
     });
   };
 
-  const review = () => {
+  const review = (addServiceSourceIds: string[] = []) => {
     if (locationMissing) return showFieldError("location", "حدّدي موقع العميلة أولًا.");
     if (!specialistId) return showFieldError("specialist", "اختاري الأخصائية.");
     if (!driverId) return showFieldError("driver", "اختاري السائق.");
@@ -541,9 +545,21 @@ function DispatchForm({
         // there is no written note to fold into it.
         specialistNote: noteMode === "text" ? note.trim() : "",
         tripType: current.trip_type,
+        addServiceSourceIds,
       },
       {
         onSuccess: ({ preview }) => {
+          // Preparing the text may have updated the visit's services from
+          // Rekaz, so the split below must be offered on the current list.
+          void order.refetch();
+          setNotices(preview.notices ?? []);
+          setMissingServices(preview.missingServices ?? []);
+          if (addServiceSourceIds.length && secondSpecialistId) {
+            // The added service has no owner yet; she picks one on the form.
+            setReviewing(false);
+            setSendError("أُضيفت الخدمة. حددي من ستنفذها ثم أنشئي الرسائل من جديد.");
+            return;
+          }
           setDriverMessage(preview.driverMessage);
           setSpecialistMessage(preview.specialistMessage);
           setSpecialistLanguage(preview.specialistLanguage);
@@ -1045,6 +1061,44 @@ function DispatchForm({
               tone="warning"
               message={`هذه هي الرسائل النهائية إلى ${specialistName} و${driverName}. عدّلي أي نص الآن؛ سيُرسل الظاهر هنا حرفيًا.`}
             />
+            {notices.map((notice) => (
+              <InlineAlert key={notice} tone="warning" message={notice} />
+            ))}
+            {missingServices.length ? (
+              <Card>
+                <Text style={{ ...type.subheadStrong, color: colors.text, ...rtlText }}>
+                  حجوزات مؤكدة في ركاز غير موجودة في هذا الطلب
+                </Text>
+                {missingServices.map((service) => (
+                  <View key={service.sourceId} style={{ gap: spacing.sm }}>
+                    <Text
+                      selectable
+                      style={{ ...type.footnote, color: colors.textSecondary, ...rtlText }}
+                    >
+                      {[
+                        service.name,
+                        formatters.dateTime.format(new Date(service.startsAt)),
+                        durationLabel(service.minutes),
+                        service.providers.join(" و"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                    <PrimaryButton
+                      label="إضافة للزيارة وإعادة تجهيز الرسالة"
+                      icon="plus"
+                      variant="plain"
+                      loading={preparePreview.isPending}
+                      disabled={dispatch.isPending}
+                      onPress={() => review([service.sourceId])}
+                    />
+                  </View>
+                ))}
+                <Text style={{ ...type.caption, color: colors.textTertiary, ...rtlText }}>
+                  الإضافة تكتب الرسالتين من جديد، فأضيفي قبل تعديل النص. إذا كانت زيارة منفصلة فاتركيها.
+                </Text>
+              </Card>
+            ) : null}
             <View onLayout={rememberFieldPosition("driverMessage")}>
               <TextAreaField
                 label="رسالة السائق النهائية"
@@ -1135,7 +1189,7 @@ function DispatchForm({
             icon="sparkles"
             loading={preparePreview.isPending}
             loadingLabel="جاري تجهيز الرسائل…"
-            onPress={review}
+            onPress={() => review()}
             testID="dispatch-generate-preview"
           />
         )}

@@ -1613,6 +1613,8 @@ export function useDispatchPreview(id: string) {
       customerLocation: string;
       specialistNote: string;
       tripType: TripType;
+      /** Rekaz bookings to add to the visit before the text is written. */
+      addServiceSourceIds?: string[];
     }) =>
       apiRequest<{ preview: DispatchPreview }>(`/orders/${id}/dispatch/preview`, {
         method: "POST",

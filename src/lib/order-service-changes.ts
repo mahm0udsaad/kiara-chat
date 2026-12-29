@@ -11,6 +11,7 @@ import {
   fallbackServiceChangeMessage,
   specialistFallbackCodeOf,
 } from "@/lib/specialist-dispatch-fallback";
+import { localServiceName } from "@/lib/service-name-glossary";
 import { translateMessage } from "@/lib/translate";
 import { notifyFieldStaffReminder } from "@/lib/field-push";
 
@@ -497,25 +498,28 @@ export async function previewServiceChange(
     specialist.data?.preferred_language,
     order.specialist_id,
   );
-  if (language.targetLanguage)
+  if (language.targetLanguage) {
     // Translation is optional: without it she still gets the change in her own
     // language (or English), never the Arabic she cannot read.
+    const code = specialistFallbackCodeOf(
+      specialist.data?.nationality,
+      specialist.data?.preferred_language,
+      order.specialist_id,
+    );
     specialistMessage =
       (await translateMessage(specialistMessage, language.targetLanguage)) ||
-      fallbackServiceChangeMessage(
-        specialistFallbackCodeOf(
-          specialist.data?.nationality,
-          specialist.data?.preferred_language,
-          order.specialist_id,
-        ),
-        {
-          existing: Boolean(existing),
-          name,
-          minutes,
-          customerPhone: merge ? guestLabel : order.customer_phone,
-          endsAt: timing.newEnd,
-        },
-      );
+      fallbackServiceChangeMessage(code, {
+        existing: Boolean(existing),
+        // A joined booking lists its services in one string.
+        name: name
+          .split("، ")
+          .map((part) => localServiceName(part, code) ?? part)
+          .join(", "),
+        minutes,
+        customerPhone: merge ? guestLabel : order.customer_phone,
+        endsAt: timing.newEnd,
+      });
+  }
   const payload = {
     name,
     minutes,

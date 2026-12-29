@@ -67,6 +67,11 @@ export async function POST(
       specialistId,
       secondSpecialistId,
       serviceAssignments: readServiceAssignments(body.serviceAssignments),
+      addServiceSourceIds: Array.isArray(body.addServiceSourceIds)
+        ? body.addServiceSourceIds
+            .filter((value: unknown): value is string => typeof value === "string")
+            .slice(0, 20)
+        : [],
       driverId,
       customerLocation,
       specialistNote,

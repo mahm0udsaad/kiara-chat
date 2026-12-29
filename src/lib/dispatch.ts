@@ -18,12 +18,27 @@ import {
   notifyFieldOrderUpdated,
 } from "@/lib/field-push";
 import { findSharedLocationInConversation } from "@/lib/location";
-import { specialistDispatchLanguageOf } from "@/lib/specialist-languages";
+import {
+  SPECIALIST_LANGUAGES,
+  specialistDispatchLanguageOf,
+} from "@/lib/specialist-languages";
 import {
   fallbackSpecialistOrderMessage,
   specialistFallbackCodeOf,
   specialistFallbackLabel,
 } from "@/lib/specialist-dispatch-fallback";
+import {
+  hasArabic,
+  latinName,
+  localServiceName,
+} from "@/lib/service-name-glossary";
+import {
+  arrivalNotice,
+  planServiceOwners,
+  reconcileVisit,
+  type MissingService,
+  type RekazServiceState,
+} from "@/lib/visit-service-plan";
 import { normalizePhone } from "@/lib/phone";
 import { claimRelease } from "@/lib/rekaz-claim";
 import { rekazDispatchRefusal, type ReservationOrderIntent } from "@/lib/rekaz-visit-gate";
@@ -630,6 +645,8 @@ export interface VisitService {
    * the meaning for orders raised before splitting existed.
    */
   assignedSpecialistId?: string | null;
+  /** Who Rekaz books it for. Filled in while a dispatch is being prepared. */
+  providers?: string[];
 }
 
 interface RekazVisitService extends VisitService {
@@ -1457,6 +1474,8 @@ export interface DispatchPreviewInput {
   tripType?: TripType;
   specialistNote?: string;
   driverMessage?: string;
+  /** Rekaz bookings the employee chose to add to this visit from the preview. */
+  addServiceSourceIds?: string[];
 }
 
 export interface DispatchPreview {
@@ -1464,6 +1483,10 @@ export interface DispatchPreview {
   specialistMessage: string;
   specialistLanguage: string;
   automaticAdditions: string[];
+  /** Differences from Rekaz and gaps in the text, to read before sending. */
+  notices: string[];
+  /** Confirmed bookings that day which this order does not include. */
+  missingServices: MissingService[];
 }
 
 /**
@@ -1501,6 +1524,190 @@ export async function getOrderConversationId(id: string): Promise<string | null>
   return (data?.conversation_id as string | undefined) ?? null;
 }
 
+const REKAZ_STATE_COLS = "source_id, arrival_at, payload, status, removed_at";
+
+function rekazStateOf(row: Record<string, unknown>): RekazServiceState {
+  const payload = (row.payload ?? {}) as {
+    service?: string;
+    durationMinutes?: number;
+    providers?: unknown;
+  };
+  return {
+    sourceId: String(row.source_id),
+    name: (payload.service ?? "").trim(),
+    minutes: Math.min(Math.max(Number(payload.durationMinutes) || 0, 0), 480),
+    startsAt: String(row.arrival_at),
+    status: (row.status as string | null) ?? null,
+    removed: Boolean(row.removed_at),
+    providers: Array.isArray(payload.providers)
+      ? payload.providers.filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
+      : [],
+  };
+}
+
+/** Attach who Rekaz books each service for. Never blocks a dispatch. */
+async function withRekazProviders(services: VisitService[]): Promise<VisitService[]> {
+  const sourceIds = services
+    .map((service) => service.sourceId)
+    .filter((id): id is string => Boolean(id));
+  if (!sourceIds.length) return services;
+  const { data, error } = await getAdminSupabaseClient()
+    .from("rekaz_reservations")
+    .select(REKAZ_STATE_COLS)
+    .eq("restaurant_id", KIARA_RESTAURANT_ID)
+    .in("source_id", sourceIds);
+  if (error) {
+    console.error("[dispatch] Could not read Rekaz specialists", error.message);
+    return services;
+  }
+  const providers = new Map(
+    (data ?? []).map((row) => [String(row.source_id), rekazStateOf(row).providers]),
+  );
+  return services.map((service) => ({
+    ...service,
+    providers: service.sourceId ? providers.get(service.sourceId) ?? [] : [],
+  }));
+}
+
+/**
+ * Bring an unsent visit's saved services up to date with Rekaz.
+ *
+ * The list is saved when the order is raised, often the evening before, and
+ * was then sent as it stood: a service booked in between was missing from the
+ * specialist's message. Changes and cancellations are applied here; a booking
+ * the order never had is only offered, because the same customer can have a
+ * second, separate visit that day.
+ */
+async function syncVisitWithRekaz(
+  order: DriverOrder,
+  services: VisitService[],
+  addSourceIds: string[],
+): Promise<{ services: VisitService[]; missing: MissingService[]; notices: string[] }> {
+  const unchanged = { services, missing: [], notices: [] };
+  const saved = services.filter((service) => service.id);
+  if (!saved.length || order.status !== "pending") return unchanged;
+
+  const admin = getAdminSupabaseClient();
+  const sourceIds = saved
+    .map((service) => service.sourceId)
+    .filter((id): id is string => Boolean(id));
+  const national = normalizePhone(order.customer_phone);
+  const day = riyadhDayOf(order.arrival_at);
+  const [live, sameDay] = await Promise.all([
+    sourceIds.length
+      ? admin
+          .from("rekaz_reservations")
+          .select(REKAZ_STATE_COLS)
+          .eq("restaurant_id", KIARA_RESTAURANT_ID)
+          .in("source_id", sourceIds)
+      : Promise.resolve({ data: [], error: null }),
+    national
+      ? admin
+          .from("rekaz_reservations")
+          .select(REKAZ_STATE_COLS)
+          .eq("restaurant_id", KIARA_RESTAURANT_ID)
+          .ilike("customer_phone", `%${national}%`)
+          .is("removed_at", null)
+          .gte("arrival_at", `${day}T00:00:00+03:00`)
+          .lte("arrival_at", `${day}T23:59:59+03:00`)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (live.error) throw new Error(live.error.message);
+  if (sameDay.error) throw new Error(sameDay.error.message);
+
+  let unclaimed = (sameDay.data ?? [])
+    .map(rekazStateOf)
+    .filter((row) => !sourceIds.includes(row.sourceId));
+  if (unclaimed.length) {
+    const { data: claimed, error } = await admin
+      .from("order_visit_services")
+      .select("source_id")
+      .eq("restaurant_id", KIARA_RESTAURANT_ID)
+      .in("source_id", unclaimed.map((row) => row.sourceId));
+    if (error) throw new Error(error.message);
+    const taken = new Set((claimed ?? []).map((row) => String(row.source_id)));
+    unclaimed = unclaimed.filter((row) => !taken.has(row.sourceId));
+  }
+
+  const plan = reconcileVisit({
+    arrivalAt: order.arrival_at,
+    saved,
+    live: (live.data ?? []).map(rekazStateOf),
+    unclaimed,
+  });
+  const added = plan.missing.filter((service) => addSourceIds.includes(service.sourceId));
+  const payloads = new Map(
+    [...(live.data ?? []), ...(sameDay.data ?? [])].map((row) => [String(row.source_id), row.payload]),
+  );
+
+  const writes = [
+    ...plan.update.map((service) =>
+      admin
+        .from("order_visit_services")
+        .update({
+          name: service.name.slice(0, 300),
+          minutes: service.minutes,
+          starts_at: service.startsAt,
+          source_payload: payloads.get(String(service.sourceId)),
+        })
+        .eq("restaurant_id", KIARA_RESTAURANT_ID)
+        .eq("order_id", order.id)
+        .eq("id", String(service.id)),
+    ),
+    ...(plan.remove.length
+      ? [
+          admin
+            .from("order_visit_services")
+            .delete()
+            .eq("restaurant_id", KIARA_RESTAURANT_ID)
+            .eq("order_id", order.id)
+            .in("id", plan.remove.map((service) => String(service.id))),
+        ]
+      : []),
+    ...(added.length
+      ? [
+          admin.from("order_visit_services").insert(
+            added.map((service) => ({
+              restaurant_id: KIARA_RESTAURANT_ID,
+              order_id: order.id,
+              source_id: service.sourceId,
+              source_payload: payloads.get(service.sourceId),
+              name: service.name.slice(0, 300),
+              minutes: Math.max(service.minutes || 60, 1),
+              starts_at: service.startsAt,
+            })),
+          ),
+        ]
+      : []),
+  ];
+  if (!writes.length) return { services, missing: plan.missing, notices: plan.notices };
+  for (const { error } of await Promise.all(writes)) {
+    if (error) throw new Error(error.message);
+  }
+
+  const refreshed = await servicesForOrder(order);
+  // A visit that was exactly as long as its services shrinks with them. A
+  // length the employee typed herself is left alone, as everywhere else.
+  const before = Math.min(servicesSpanMinutes(services), 480);
+  const after = Math.min(servicesSpanMinutes(refreshed), 480);
+  if (order.duration_minutes === before && after > 0 && after < before) {
+    const { error } = await admin
+      .from("driver_orders")
+      .update({ duration_minutes: after, updated_at: new Date().toISOString() })
+      .eq("id", order.id)
+      .eq("restaurant_id", KIARA_RESTAURANT_ID)
+      .eq("status", "pending")
+      .is("sent_at", null);
+    if (error) console.error("[dispatch] Could not shorten the visit", error.message);
+    else order.duration_minutes = after;
+  }
+  return {
+    services: refreshed,
+    missing: plan.missing.filter((service) => !addSourceIds.includes(service.sourceId)),
+    notices: plan.notices,
+  };
+}
+
 /**
  * Assign a specialist and driver to an existing booking and attach both notes.
  * The specialist's copy is translated to her preferred language when configured;
@@ -1530,6 +1737,9 @@ type DispatchContext = {
   } | null;
   driver: { id: string; full_name: string; phone: string | null };
   customerName: string | null;
+  /** What the employee should read before sending. */
+  notices: string[];
+  missingServices: MissingService[];
 };
 
 async function loadDispatchContext(
@@ -1542,7 +1752,10 @@ async function loadDispatchContext(
     | "tripType"
     | "customerLocation"
     | "serviceAssignments"
+    | "addServiceSourceIds"
   >,
+  /** Only the preview updates the list; a send must match what was reviewed. */
+  options: { syncWithRekaz?: boolean } = {},
 ): Promise<DispatchContext> {
   const supabase = await createServerSupabaseClient();
   const { data: saved, error: orderErr } = await supabase
@@ -1643,29 +1856,36 @@ async function loadDispatchContext(
   if (!driver) throw new Error("Driver not found");
   if (!conv) throw new Error("Conversation not found");
 
+  let missingServices: MissingService[] = [];
+  const notices: string[] = [];
+  if (options.syncWithRekaz && !(await extraTeamSourceOrder(order.id))) {
+    try {
+      const synced = await syncVisitWithRekaz(order, services, input.addServiceSourceIds ?? []);
+      services = synced.services;
+      missingServices = synced.missing;
+      notices.push(...synced.notices);
+    } catch (error) {
+      console.error("[dispatch] Could not compare the visit with Rekaz", error);
+      notices.push("تعذّرت مقارنة الخدمات مع ركاز. راجعيها هناك قبل الإرسال.");
+    }
+  }
+  services = await withRekazProviders(services);
+
   // One message goes to both specialists, so a split is carried in the text:
-  // each service names who performs it. Anything left unassigned stays
-  // unnamed and belongs to whoever is on the visit, exactly as before.
-  const teamNames = new Map<string, string>([[specialist.id, specialist.full_name]]);
-  if (secondSpecialist) teamNames.set(secondSpecialist.id, secondSpecialist.full_name);
+  // each service names who performs it.
   const assignments = input.serviceAssignments ?? {};
-  const splitServices = services.map((service) => {
-    const assignedSpecialistId =
-      (service.id ? assignments[service.id] : null) ?? service.assignedSpecialistId ?? null;
-    const owner = assignedSpecialistId ? teamNames.get(assignedSpecialistId) : null;
-    return {
-      ...service,
-      assignedSpecialistId,
-      name: owner ? `${service.name} — ${owner}` : service.name,
-    };
-  });
+  const assignedServices = services.map((service) => ({
+    ...service,
+    assignedSpecialistId:
+      (service.id ? assignments[service.id] : null) ?? service.assignedSpecialistId ?? null,
+  }));
 
   return {
     // Orders raised before this fix still carry the booking sheet's hour; the
     // preview and the send both correct it before a message is composed.
     order: await coverVisitServices(order, services),
     tripType,
-    services: splitServices,
+    services: assignedServices,
     customerLocation: input.customerLocation?.trim() || order.customer_location,
     // Trip cost comes from the order's district (priced in the database when
     // one is chosen). Preserve whatever the order already carries; never
@@ -1675,6 +1895,109 @@ async function loadDispatchContext(
     secondSpecialist,
     driver: driver as { id: string; full_name: string; phone: string | null },
     customerName: (conv.customer_name as string | null) ?? null,
+    notices,
+    missingServices,
+  };
+}
+
+/**
+ * The specialist's message, and what the employee should know about it.
+ *
+ * For the app's languages the wording and the service names are written down,
+ * so the only thing left to a live translation is the employee's own note (or
+ * a service too new for the list). If that call fails, only that piece stays
+ * in Arabic and the preview says which, instead of the whole service list.
+ */
+async function composeSpecialistMessage(
+  context: DispatchContext,
+  note: string | null,
+): Promise<{ text: string; language: string; notices: string[] }> {
+  const { specialist, secondSpecialist } = context;
+  const team = [specialist, ...(secondSpecialist ? [secondSpecialist] : [])].map(
+    (member) => ({ id: member.id, name: member.full_name }),
+  );
+  const { owned, notices } = planServiceOwners(context.services, team);
+  const labelled = (names: string[], latin: boolean) =>
+    context.services.map((service, index) => {
+      const owners = owned[index].owners.map((owner) => (latin ? latinName(owner) : owner));
+      return {
+        ...service,
+        name: owners.length
+          ? `${names[index]} — ${owners.join(latin ? " + " : " و")}`
+          : names[index],
+      };
+    });
+  const details = {
+    specialistName: team.map((member) => member.name).join(" و "),
+    arrivalAt: context.order.arrival_at,
+    durationMinutes: context.order.duration_minutes,
+    tripType: context.tripType,
+    note,
+    sessionLink: null,
+  };
+  const arabic = formatSpecialistOrderMessage({
+    ...details,
+    driverName: context.driver.full_name,
+    services: labelled(context.services.map((service) => service.name), false),
+  });
+
+  const language = specialistDispatchLanguageOf(
+    specialist.nationality,
+    specialist.preferred_language,
+    specialist.id,
+  );
+  const target = language.targetLanguage;
+  if (!target) return { text: arabic, language: "العربية", notices };
+
+  const code = specialistFallbackCodeOf(
+    specialist.nationality,
+    specialist.preferred_language,
+    specialist.id,
+  );
+  const written = SPECIALIST_LANGUAGES.find((entry) => entry.code === code);
+  const hasWrittenCopy = written?.targetLanguage === target;
+  if (!hasWrittenCopy) {
+    // A language we hold no wording for (Thai, Hindi…): translate it whole.
+    const translated = await translateMessage(arabic, target);
+    if (translated) return { text: translated, language: language.label, notices };
+    notices.push(`تعذّرت الترجمة إلى ${language.label}، والرسالة الآن بالإنجليزية.`);
+  }
+
+  const wordingTarget = written?.targetLanguage ?? "English";
+  const untranslated: string[] = [];
+  const namesReady = Promise.all(
+    context.services.map(async (service) => {
+      const known = localServiceName(service.name, code);
+      if (known) return known;
+      if (!hasArabic(service.name)) return service.name;
+      const translated = await translateMessage(service.name, wordingTarget);
+      if (!translated) untranslated.push(service.name);
+      return translated ?? service.name;
+    }),
+  );
+  const [names, translatedNote] = await Promise.all([
+    namesReady,
+    note && hasArabic(note) ? translateMessage(note, wordingTarget) : null,
+  ]);
+  let localNote = note;
+  if (note && hasArabic(note)) {
+    if (translatedNote) localNote = translatedNote;
+    else notices.push("لم تُترجم ملاحظتك وبقيت بالعربية. اكتبيها بلغتها أو أعيدي المحاولة.");
+  }
+  if (untranslated.length) {
+    notices.push(
+      `بقيت هذه الخدمات بالعربية لأن ترجمتها تعذّرت: ${[...new Set(untranslated)].join("، ")}. اكتبيها بلغتها قبل الإرسال.`,
+    );
+  }
+  return {
+    text: fallbackSpecialistOrderMessage(code, {
+      ...details,
+      note: localNote,
+      driverName: latinName(context.driver.full_name),
+      services: labelled(names, true),
+    }),
+    language: specialistFallbackLabel(code),
+    notices,
   };
 }
 
@@ -1682,7 +2005,7 @@ export async function previewBookingDispatch(
   id: string,
   input: DispatchPreviewInput,
 ): Promise<DispatchPreview> {
-  const context = await loadDispatchContext(id, input);
+  const context = await loadDispatchContext(id, input, { syncWithRekaz: true });
   const orderDetails = {
     specialistName: [context.specialist.full_name, context.secondSpecialist?.full_name]
       .filter(Boolean)
@@ -1697,54 +2020,21 @@ export async function previewBookingDispatch(
   const driverMessage =
     input.driverMessage?.trim().slice(0, 3000) ||
     formatDriverOrderMessage(orderDetails);
-  const arabicSpecialistMessage = formatSpecialistOrderMessage({
-    ...orderDetails,
-    driverName: context.driver.full_name,
-    note: input.specialistNote?.trim() || null,
-    services: context.services,
-    sessionLink: null,
-  });
-  const fallbackCode = specialistFallbackCodeOf(
-    context.specialist.nationality,
-    context.specialist.preferred_language,
-    context.specialist.id,
+  const message = await composeSpecialistMessage(
+    context,
+    input.specialistNote?.trim() || null,
   );
-  const fallbackSpecialistMessage = fallbackSpecialistOrderMessage(fallbackCode, {
-    ...orderDetails,
-    driverName: context.driver.full_name,
-    note: input.specialistNote?.trim() || null,
-    services: context.services,
-    sessionLink: null,
-  });
-  const language = specialistDispatchLanguageOf(
-    context.specialist.nationality,
-    context.specialist.preferred_language,
-    context.specialist.id,
+  const late = arrivalNotice(context.order.arrival_at, context.services, (iso) =>
+    ARRIVAL_FMT.format(new Date(iso)),
   );
-  const translated = language.targetLanguage
-    ? await translateMessage(arabicSpecialistMessage, language.targetLanguage)
-    : null;
-  // When translation is down, every specialist who needs one still gets a
-  // message she can work from: her own language where we hold static copy for
-  // it (Indonesian, Filipino, Russian, Amharic, English), English for the
-  // nationalities we do not. Arabic would be unreadable to all of them, which
-  // is what every specialist was sent from Sept 17 when translation failed
-  // silently.
-  const fallbackAvailable = Boolean(language.targetLanguage);
 
   return {
     driverMessage,
-    specialistMessage:
-      translated ||
-      (fallbackAvailable ? fallbackSpecialistMessage : arabicSpecialistMessage),
-    // Name the language of the text actually produced. Reporting her mother
-    // tongue while handing back a fallback told the employee the translation
-    // had happened when it had not.
-    specialistLanguage: translated
-      ? language.label
-      : fallbackAvailable
-        ? specialistFallbackLabel(fallbackCode)
-        : "العربية",
+    specialistMessage: message.text,
+    // Name the language of the text actually produced, never the one intended.
+    specialistLanguage: message.language,
+    notices: [...context.notices, ...(late ? [late] : []), ...message.notices],
+    missingServices: context.missingServices,
     automaticAdditions: [],
   };
 }
@@ -1800,7 +2090,7 @@ async function deliverOutboxText(input: {
  * failed WhatsApp copy can be retried on its own.
  */
 /**
- * Freeze who performs what before the visit is sent.
+ * Check who performs what before the visit is sent.
  *
  * Only a second specialist makes this meaningful, and only a screen that
  * actually offers the choice sends it — an older app build sends nothing and
@@ -1808,45 +2098,66 @@ async function deliverOutboxText(input: {
  * complete: a service nobody owns would appear in neither specialist's work,
  * which is the one outcome the feature must never produce.
  */
-async function persistServiceAssignments(input: {
-  orderId: string;
+function checkedServiceAssignments(input: {
   assignments: ServiceAssignments;
   services: VisitService[];
-  specialistId: string;
-  secondSpecialistId: string | null;
-}): Promise<void> {
-  const entries = Object.entries(input.assignments);
-  if (!entries.length) return;
-  if (!input.secondSpecialistId) return;
+  specialist: { id: string; full_name: string };
+  secondSpecialist: { id: string; full_name: string } | null;
+}): [serviceId: string, specialistId: string][] {
+  const { specialist, secondSpecialist } = input;
+  if (!secondSpecialist || !Object.keys(input.assignments).length) return [];
 
-  const team = new Set([input.specialistId, input.secondSpecialistId]);
-  const known = new Set(
-    input.services.map((service) => service.id).filter((id): id is string => Boolean(id)),
+  const team = [specialist, secondSpecialist];
+  const known = new Map(
+    input.services.flatMap((service) => (service.id ? [[service.id, service] as const] : [])),
   );
-  for (const [serviceId, specialistId] of entries) {
-    if (!known.has(serviceId)) throw new Error("خدمة غير موجودة في هذه الزيارة");
-    if (!team.has(specialistId)) {
-      throw new Error("لا يمكن إسناد خدمة لأخصائية خارج هذه الزيارة");
-    }
+  // A service cancelled in Rekaz since the screen opened is simply gone.
+  const entries = Object.entries(input.assignments).filter(([serviceId]) => known.has(serviceId));
+  if (entries.some(([, specialistId]) => !team.some((member) => member.id === specialistId))) {
+    throw new Error("لا يمكن إسناد خدمة لأخصائية خارج هذه الزيارة");
   }
-  if (known.size && entries.length < known.size) {
+  if (entries.length < known.size) {
     throw new Error("حددي الأخصائية المسؤولة عن كل خدمة قبل الإرسال");
   }
+  // One service both of them perform (a couple's package) stays unassigned, so
+  // it shows in both their apps.
+  const { owned } = planServiceOwners(
+    input.services,
+    team.map((member) => ({ id: member.id, name: member.full_name })),
+  );
+  const shared = new Set(
+    input.services.filter((_, index) => owned[index].shared).map((service) => service.id),
+  );
+  return entries.filter(([serviceId]) => !shared.has(serviceId));
+}
 
+/**
+ * Save the split on the order's services.
+ *
+ * Must run after the dispatch command has written both specialists: the
+ * database refuses an assignee who is not on the order yet, and saving first
+ * is why most splits were silently lost and each specialist's app kept showing
+ * the whole visit.
+ */
+async function saveServiceAssignments(
+  orderId: string,
+  entries: [serviceId: string, specialistId: string][],
+): Promise<void> {
   const admin = getAdminSupabaseClient();
-  for (const [serviceId, specialistId] of entries) {
-    const { error } = await admin
-      .from("order_visit_services")
-      .update({ assigned_specialist_id: specialistId })
-      .eq("restaurant_id", KIARA_RESTAURANT_ID)
-      .eq("order_id", input.orderId)
-      .eq("id", serviceId);
-    // The column ships with its own migration; a database still without it
-    // must not block the dispatch itself, which is the operational act.
-    if (error) {
-      console.error("[dispatch] Could not save a service assignment", error.message);
-      return;
-    }
+  const results = await Promise.all(
+    entries.map(([serviceId, specialistId]) =>
+      admin
+        .from("order_visit_services")
+        .update({ assigned_specialist_id: specialistId })
+        .eq("restaurant_id", KIARA_RESTAURANT_ID)
+        .eq("order_id", orderId)
+        .eq("id", serviceId),
+    ),
+  );
+  // The messages already name who does what, so a failure here must not stop
+  // an order that is on its way.
+  for (const { error } of results) {
+    if (error) console.error("[dispatch] Could not save a service assignment", error.message);
   }
 }
 
@@ -1865,12 +2176,11 @@ export async function dispatchBooking(
   const context = await loadDispatchContext(id, input);
   const specialistMessage = input.specialistMessage.trim();
 
-  await persistServiceAssignments({
-    orderId: id,
+  const assignments = checkedServiceAssignments({
     assignments: input.serviceAssignments ?? {},
     services: context.services,
-    specialistId: input.specialistId,
-    secondSpecialistId: input.secondSpecialistId ?? null,
+    specialist: context.specialist,
+    secondSpecialist: context.secondSpecialist,
   });
 
   // Uploaded before the command so the notes and their attachments commit
@@ -1925,7 +2235,12 @@ export async function dispatchBooking(
       ? prepared.secondSpecialistOutboxId
       : null;
 
-  await ensureFieldOrderProgress(id).catch(() => undefined);
+  await Promise.all([
+    ensureFieldOrderProgress(id).catch(() => undefined),
+    saveServiceAssignments(id, assignments).catch((error) =>
+      console.error("[dispatch] Could not save the service split", error),
+    ),
+  ]);
 
   const [push, driverDelivery, specialistDelivery, secondSpecialistDelivery] = await Promise.all([
     notifyFieldOrderAssigned({

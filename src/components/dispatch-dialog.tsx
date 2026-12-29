@@ -66,6 +66,7 @@ import { loadDispatchOptions } from "@/lib/dispatch-options-client";
 import { districtFare, formatDuration, isLocationUnset, TRIP_TYPE_LABEL } from "@/lib/format";
 import { nationalityOf } from "@/lib/nationalities";
 import type { District, Driver, DriverOrderRow, Specialist, TripType } from "@/lib/types";
+import type { MissingService } from "@/lib/visit-service-plan";
 
 const TZ = "Asia/Riyadh";
 const DAY_FMT = new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
@@ -155,6 +156,8 @@ export function DispatchDialog({
   const [specialistMessage, setSpecialistMessage] = useState("");
   const [previewLanguage, setPreviewLanguage] = useState("العربية");
   const [automaticAdditions, setAutomaticAdditions] = useState<string[]>([]);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [missingServices, setMissingServices] = useState<MissingService[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [noteMode, setNoteMode] = useState<NoteMode>("text");
@@ -315,6 +318,8 @@ export function DispatchDialog({
     setSpecialistMessage("");
     setPreviewLanguage("العربية");
     setAutomaticAdditions([]);
+    setNotices([]);
+    setMissingServices([]);
     setReviewing(false);
     setPreviewing(false);
     setNoteMode("text");
@@ -433,7 +438,7 @@ export function DispatchDialog({
     voiceNote,
   ]);
 
-  const review = useCallback(async () => {
+  const review = useCallback(async (addServiceSourceIds: string[] = []) => {
     setError(null);
     if (isLocationUnset(customerLocation)) return setError(LOCATION_REQUIRED);
     if (!specialistId) return setError("اختاري الأخصائية");
@@ -453,6 +458,7 @@ export function DispatchDialog({
           customerLocation: customerLocation.trim(),
           specialistNote: noteMode === "text" ? specialistNote : "",
           driverMessage: driverMessage.trim(),
+          addServiceSourceIds,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -464,6 +470,8 @@ export function DispatchDialog({
       setSpecialistMessage(data.preview.specialistMessage);
       setPreviewLanguage(data.preview.specialistLanguage ?? language);
       setAutomaticAdditions(data.preview.automaticAdditions ?? []);
+      setNotices(data.preview.notices ?? []);
+      setMissingServices(data.preview.missingServices ?? []);
       setConfirmed(false);
       setReviewing(true);
     } catch {
@@ -911,6 +919,61 @@ export function DispatchDialog({
                     </AlertDescription>
                   </Alert>
 
+                  {notices.length ? (
+                    <Alert variant="destructive">
+                      <AlertTriangle />
+                      <AlertTitle>راجعي قبل الإرسال</AlertTitle>
+                      <AlertDescription>
+                        <ul className="list-disc ps-4">
+                          {notices.map((notice) => (
+                            <li key={notice}>{notice}</li>
+                          ))}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
+
+                  {missingServices.length ? (
+                    <Alert>
+                      <AlertTriangle />
+                      <AlertTitle>حجوزات مؤكدة في ركاز غير موجودة في هذا الطلب</AlertTitle>
+                      <AlertDescription>
+                        <ul className="flex flex-col gap-3">
+                          {missingServices.map((service) => (
+                            <li
+                              key={service.sourceId}
+                              className="flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <span>
+                                {[
+                                  service.name,
+                                  TIME_FMT.format(new Date(service.startsAt)),
+                                  formatDuration(service.minutes),
+                                  service.providers.join(" و"),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={previewing || submitting}
+                                onClick={() => void review([service.sourceId])}
+                              >
+                                إضافة للزيارة
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                        <p>
+                          الإضافة تكتب الرسالتين من جديد، فأضيفي قبل تعديل النص. إذا
+                          كانت زيارة منفصلة فاتركيها.
+                        </p>
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
+
                   <Field data-invalid={!finalDriverMessage.trim() && Boolean(error)}>
                     <FieldLabel htmlFor={`final-driver-message-${order.id}`}>
                       ملاحظة السائق النهائية
@@ -991,7 +1054,7 @@ export function DispatchDialog({
                 إلغاء
               </Button>
               <Button
-                onClick={reviewing ? send : review}
+                onClick={() => void (reviewing ? send() : review())}
                 disabled={
                   submitting || previewing || locationMissing || (reviewing && !confirmed)
                 }
