@@ -322,6 +322,32 @@ export async function saveMessage(params: {
   return (data?.id as string) ?? null;
 }
 
+/**
+ * Did a person on the team answer after this moment? Bot, welcome and order
+ * notices are not answers, and neither is a reply that never went out. A failed
+ * lookup says no: an extra alert is better than a customer nobody sees.
+ */
+export async function repliedByTeamSince(
+  conversationId: string,
+  since: string
+): Promise<boolean> {
+  const { data, error } = await getAdminSupabaseClient()
+    .from("messages")
+    .select("id")
+    .eq("conversation_id", conversationId)
+    .eq("role", "agent")
+    .gt("created_at", since)
+    .or("sender_team_member_id.not.is.null,metadata->>source.in.(app,whatsapp_app)")
+    .not("delivery_status", "in", "(failed,undelivered)")
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error("[conversations] reply lookup failed", error.message);
+    return false;
+  }
+  return Boolean(data);
+}
+
 /** Bump activity after a message lands. Increments unread for inbound. */
 export async function bumpConversationActivity(
   conversationId: string,

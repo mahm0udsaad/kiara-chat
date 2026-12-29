@@ -107,6 +107,28 @@ create table if not exists public.messages (
   sender_team_member_id uuid
 );
 
+-- The unread trigger the platform dump carries (supabase/migration/build/
+-- schema.sql). Kept here so the migration that removes it is tested against it.
+create or replace function public.tg_increment_unread_on_visible_message()
+returns trigger language plpgsql security definer set search_path to 'public' as $$
+declare
+  sent_by_team_member_id text;
+begin
+  sent_by_team_member_id := coalesce(new.metadata ->> 'sent_by_team_member_id', '');
+  if new.role = 'customer'
+     or (new.role = 'agent' and sent_by_team_member_id = '') then
+    update public.conversations
+       set unread_count = coalesce(unread_count, 0) + 1
+     where id = new.conversation_id;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger increment_unread_on_visible_message
+  after insert on public.messages
+  for each row execute function public.tg_increment_unread_on_visible_message();
+
 create table if not exists public.conversation_claim_events (
   id uuid primary key default gen_random_uuid(),
   conversation_id uuid not null references public.conversations(id) on delete cascade,

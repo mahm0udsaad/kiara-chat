@@ -8,6 +8,7 @@ import {
   bumpConversationActivity,
   findOrCreateConversation,
   hasMessageWithSid,
+  repliedByTeamSince,
   rememberConversationTransport,
   saveMessage,
   updateDeliveryStatus,
@@ -29,6 +30,9 @@ import { getAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+/** Older than this on arrival, a message is Meta retrying a delivery we missed. */
+const LATE_DELIVERY_MS = 10 * 60_000;
 
 type MetaMessage = {
   id?: string;
@@ -231,9 +235,13 @@ async function ingestMessage(value: MetaValue, message: MetaMessage): Promise<vo
   const contact = value.contacts?.find(
     (candidate) => e164(candidate.wa_id) === phone,
   );
+  const createdAt = message.timestamp
+    ? new Date(Number(message.timestamp) * 1000).toISOString()
+    : undefined;
   const conversation = await findOrCreateConversation(
     phone,
     contact?.profile?.name || null,
+    createdAt,
   );
   const kiaraNumber = e164(value.metadata?.display_phone_number);
   await rememberConversationTransport(conversation.id, "meta", kiaraNumber);
@@ -321,9 +329,6 @@ async function ingestMessage(value: MetaValue, message: MetaMessage): Promise<vo
         ? "⚠️ رسالة غير مدعومة من واتساب"
         : content);
 
-  const createdAt = message.timestamp
-    ? new Date(Number(message.timestamp) * 1000).toISOString()
-    : undefined;
   const messageId = await saveMessage({
     conversationId: conversation.id,
     role: "customer",
@@ -336,8 +341,19 @@ async function ingestMessage(value: MetaValue, message: MetaMessage): Promise<vo
   });
   if (!messageId) return;
 
-  await bumpConversationActivity(conversation.id, { inbound: true });
-  after(() => notifyInboundInboxMessage(conversation.id));
+  // After an outage Meta redelivers the missed messages one by one, for hours.
+  // They count from when she wrote them, and one the team has already answered
+  // past is history: it joins the thread without making the chat new again.
+  const alreadyAnswered =
+    createdAt !== undefined &&
+    Date.now() - Date.parse(createdAt) > LATE_DELIVERY_MS &&
+    (await repliedByTeamSince(conversation.id, createdAt));
+  await bumpConversationActivity(conversation.id, {
+    inbound: true,
+    occurredAt: createdAt,
+    incrementUnread: !alreadyAnswered,
+  });
+  if (!alreadyAnswered) after(() => notifyInboundInboxMessage(conversation.id));
   // Deferred: the customer's answer is already stored as a message, and the
   // permission bookkeeping must never be able to fail the ingestion that
   // carries the spa's live inbox.
@@ -348,7 +364,7 @@ async function ingestMessage(value: MetaValue, message: MetaMessage): Promise<vo
   }
   // A reaction or a call-permission tap answers something we sent; neither
   // is her starting a chat.
-  if (message.type !== "reaction" && !permissionReply) {
+  if (!alreadyAnswered && message.type !== "reaction" && !permissionReply) {
     after(() =>
       sendWelcomeIfDue({
         conversationId: conversation.id,
@@ -358,7 +374,7 @@ async function ingestMessage(value: MetaValue, message: MetaMessage): Promise<vo
       }),
     );
   }
-  if (content.trim() && inboxProvider() === "meta") {
+  if (!alreadyAnswered && content.trim() && inboxProvider() === "meta") {
     after(() =>
       runBotTurn({ conversationId: conversation.id, customerPhone: phone, body: content }),
     );

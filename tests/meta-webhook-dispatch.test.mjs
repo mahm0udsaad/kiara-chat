@@ -47,7 +47,7 @@ const metaCalling = load("src/lib/transport/meta-calling.ts", {
   },
 });
 
-function webhook({ customerProvider = "meta", original = null } = {}) {
+function webhook({ customerProvider = "meta", original = null, answered = false } = {}) {
   // Only quoted replies and reactions read through it.
   const query = {
     select: () => query,
@@ -63,6 +63,8 @@ function webhook({ customerProvider = "meta", original = null } = {}) {
     permissionReplies: [],
     transport: [],
     welcomes: [],
+    notified: [],
+    botTurns: [],
   };
 
   const { POST } = load(
@@ -75,11 +77,13 @@ function webhook({ customerProvider = "meta", original = null } = {}) {
       },
       "@/lib/transport/inbox-provider": { inboxProvider: () => "meta" },
       "@/lib/transport": { customerProvider: () => customerProvider },
-      "@/lib/bot/reply": { runBotTurn: async () => {} },
+      "@/lib/bot/reply": { runBotTurn: async (input) => seen.botTurns.push(input) },
       "@/lib/welcome-message": {
         sendWelcomeIfDue: async (input) => seen.welcomes.push(input),
       },
-      "@/lib/inbox-notifications": { notifyInboundInboxMessage: async () => {} },
+      "@/lib/inbox-notifications": {
+        notifyInboundInboxMessage: async (id) => seen.notified.push(id),
+      },
       "@/lib/tenant": { KIARA_RESTAURANT_ID: "tenant" },
       "@/lib/supabase/admin": admin,
       "@/lib/reply-context": load("src/lib/reply-context.ts", {
@@ -105,6 +109,7 @@ function webhook({ customerProvider = "meta", original = null } = {}) {
       },
       "@/lib/server-conversations": {
         hasMessageWithSid: async () => false,
+        repliedByTeamSince: async () => answered,
         findOrCreateConversation: async () => ({ id: "conversation" }),
         rememberConversationTransport: async (...args) =>
           seen.transport.push(args),
@@ -345,4 +350,29 @@ test("a Meta reply still stores the message it answers", async () => {
   assert.deepEqual(missing.seen.messages[0].metadata.reply_to, {
     external_id: "wamid.ORIGINAL", message_id: null, role: null, message_type: null, text: null,
   });
+});
+
+test("a late redelivery the team already answered does not make the chat new", async () => {
+  const sentAt = new Date(1789000000 * 1000).toISOString();
+  const run = async (options, message = textMessage) => {
+    const { send, seen } = webhook(options);
+    await send(message);
+    await Promise.all(seen.jobs.map((job) => job()));
+    return seen;
+  };
+
+  const answered = await run({ answered: true });
+  assert.equal(answered.messages.length, 1, "the message still joins the thread");
+  assert.deepEqual(answered.activity[0][1], { inbound: true, occurredAt: sentAt, incrementUnread: false });
+  assert.equal(answered.notified.length + answered.welcomes.length + answered.botTurns.length, 0);
+
+  // Late but unanswered: she is still waiting, counted from when she wrote.
+  const waiting = await run({ answered: false });
+  assert.deepEqual(waiting.activity[0][1], { inbound: true, occurredAt: sentAt, incrementUnread: true });
+  assert.equal(waiting.notified.length, 1);
+
+  // A live message crossing a reply is always new.
+  const live = structuredClone(textMessage);
+  live.entry[0].changes[0].value.messages[0].timestamp = String(Math.floor(Date.now() / 1000));
+  assert.equal((await run({ answered: true }, live)).notified.length, 1);
 });
