@@ -517,6 +517,41 @@ async function chooseVersion() {
   return pickVersion(candidates, refusedVersions);
 }
 
+/**
+ * WhatsApp hands over what waited while we were offline in batches of 100, and
+ * holds everything behind a batch, live messages included, until it is dealt with.
+ *
+ * It sends contacts' status posts as a `<status>` stanza, which Baileys rc14
+ * does not know and never confirms. They came back on every reconnect until they
+ * filled the batch: on 2026-12-30 the third number said "ready" and received
+ * nothing for hours. rc14 also asks for one batch only, so a backlog over 100
+ * stayed put. Baileys 7.3 does both of these itself.
+ */
+const NEXT_BATCH_DELAY_MS = 1_000;
+function keepIncomingMoving(sock) {
+  let catchingUp = false;
+  let timer = null;
+  const stop = () => { catchingUp = false; clearTimeout(timer); };
+
+  // Kiara does not show status posts, so confirming them is all they need.
+  sock.ws.on("CB:status", (node) => {
+    sock.sendMessageAck(node).catch((error) => logger.warn({ err: error, id: node.attrs?.id }, "status post not confirmed"));
+  });
+
+  sock.ws.on("CB:ib,,offline_preview", () => { catchingUp = true; });
+  sock.ws.on("CB:ib,,offline", stop);
+  sock.ws.on("close", stop);
+  sock.ws.on("frame", (node) => {
+    if (!catchingUp || node?.attrs?.offline === undefined || node.tag === "ib") return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!catchingUp || !sock.ws.isOpen) return;
+      sock.sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline_batch", attrs: { count: "100" } }] })
+        .catch((error) => logger.warn({ err: error }, "next offline batch not requested"));
+    }, NEXT_BATCH_DELAY_MS);
+  });
+}
+
 async function startSocket() {
   const currentGeneration = ++generation;
   try {
@@ -545,6 +580,7 @@ async function startSocket() {
     generateHighQualityLinkPreview: false,
   });
   socket = sock;
+  keepIncomingMoving(sock);
 
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("connection.update", async (update) => {
