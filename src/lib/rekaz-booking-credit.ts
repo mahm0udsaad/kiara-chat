@@ -45,6 +45,31 @@ export function normalizeStaffName(value: string | null | undefined): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Names Rekaz files a woman under that differ from her roster name by more
+ * than spelling, as `Rekaz name → roster name`. Listed by hand because matching
+ * is exact: سعاد's Rekaz account became «سعاد القرني» between 2026-12-18 and
+ * 2026-12-20, and her bookings stopped counting that day. Bookings made before
+ * the change keep the old name, so both have to land on her.
+ */
+const REKAZ_NAME_ALIASES = new Map(
+  [["سعاد القرني", "سعاد"]].map(([rekazName, rosterName]) => [
+    normalizeStaffName(rekazName),
+    normalizeStaffName(rosterName),
+  ]),
+);
+
+/** Whether a Rekaz creator name is this one employee, aliases included. */
+export function isRekazNameOf(
+  createdBy: string | null | undefined,
+  rosterName: string | null | undefined,
+): boolean {
+  const creator = normalizeStaffName(createdBy);
+  const roster = normalizeStaffName(rosterName);
+  if (!creator || !roster) return false;
+  return creator === roster || REKAZ_NAME_ALIASES.get(creator) === roster;
+}
+
 export interface RekazBookingRow {
   /** The reservation payload as Rekaz returned it. */
   payload: {
@@ -185,7 +210,11 @@ export function creditRekazBookings(input: {
     const payload = row.payload;
     // An empty `createdBy` is Rekaz's own marker for a booking the customer
     // made herself on the website. Nobody on staff earns it.
-    const memberId = memberByName.get(normalizeStaffName(payload?.createdBy));
+    // A roster row carrying the name itself always wins over an alias.
+    const creator = normalizeStaffName(payload?.createdBy);
+    const memberId = memberByName.get(
+      memberByName.has(creator) ? creator : (REKAZ_NAME_ALIASES.get(creator) ?? creator),
+    );
     if (!memberId) continue;
 
     const bookedAt = Date.parse(payload?.bookedAt ?? row.first_seen_at ?? "");

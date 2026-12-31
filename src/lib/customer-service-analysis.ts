@@ -28,7 +28,7 @@ import {
   verifyQuote,
 } from "@/lib/customer-service-analysis-facts";
 import { canonicalPhone, normalizePhone } from "@/lib/phone";
-import { normalizeStaffName } from "@/lib/rekaz-booking-credit";
+import { isRekazNameOf, normalizeStaffName } from "@/lib/rekaz-booking-credit";
 import { getCustomerServiceReport, type CustomerServiceEmployee } from "@/lib/customer-service-report";
 import {
   OPERATIONS_TIME_ZONE,
@@ -478,7 +478,6 @@ async function bookingsFor(
       }).filter(Boolean),
     ),
   ];
-  const her = normalizeStaffName(herName);
   const out: BookingRecord[] = [];
   for (const batch of chunks(variants, ID_BATCH)) {
     const rows = await pagedRows<ReservationRow>((from, to) =>
@@ -500,7 +499,7 @@ async function bookingsFor(
         orderKey: row.payload?.order?.id ?? `${phone}:${bookedAtMs}`,
         live: !row.removed_at && row.payload?.status !== "Cancelled",
         // An empty createdBy is Rekaz's marker for a booking made online.
-        bookedBy: !createdBy ? "online" : her && createdBy === her ? "her" : "colleague",
+        bookedBy: !createdBy ? "online" : isRekazNameOf(row.payload?.createdBy, herName) ? "her" : "colleague",
       });
     }
   }

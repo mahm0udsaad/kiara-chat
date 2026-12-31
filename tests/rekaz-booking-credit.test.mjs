@@ -17,7 +17,7 @@ function load(path, imports = {}) {
 }
 
 const phone = load("src/lib/phone.ts");
-const { creditRekazBookings, normalizeStaffName } = load("src/lib/rekaz-booking-credit.ts", {
+const { creditRekazBookings, isRekazNameOf, normalizeStaffName } = load("src/lib/rekaz-booking-credit.ts", {
   "@/lib/phone": phone,
 });
 
@@ -132,4 +132,27 @@ test("one booking per order, however many services (وفاء, 2026-10-20)", () =
   assert.equal(credits.get("wafa")?.bookings, 4);
   assert.equal(credits.get("wafa")?.bookingsFromHerChats, 4);
   assert.equal(credits.get("wafa")?.bookedRevenue, 759);
+});
+
+test("سعاد keeps her bookings under both of her Rekaz names (2026-12-20)", () => {
+  const rows = [
+    line("سعاد", 100, { id: "s1", total: 100, refunded: 0 }),
+    line("سعاد القرني", 200, { id: "s2", total: 200, refunded: 0 }),
+  ];
+  const credits = credit(rows);
+  assert.equal(credits.get("suad")?.bookings, 2);
+  assert.equal(credits.get("suad")?.bookedRevenue, 300);
+  // A roster row with the full name is that woman, not the alias.
+  const split = credit(rows, [["suad", "سعاد"], ["qarni", "سعاد القرني"]]);
+  assert.equal(split.get("suad")?.bookings, 1);
+  assert.equal(split.get("qarni")?.bookings, 1);
+  // Any other surname is still nobody's.
+  assert.equal(credit([line("سعاد محمد", 50, null)]).size, 0);
+});
+
+test("the per-employee analysis recognises both names too", () => {
+  assert.equal(isRekazNameOf("سعاد القرني", "سعاد"), true);
+  assert.equal(isRekazNameOf("وفاء💞", "وفاء"), true);
+  assert.equal(isRekazNameOf("سعاد محمد", "سعاد"), false);
+  assert.equal(isRekazNameOf("", ""), false);
 });
